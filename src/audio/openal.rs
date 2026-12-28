@@ -25,7 +25,30 @@ impl OpenALManager {
         if OPENALMANAGER_INSTANCE_EXISTS.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Err("Only one OpenALManager can exist at a time!".to_string());
         }
+        #[cfg(windows)]
+        play_silence_without_speakers();
         Ok(Self {})
+    }
+}
+
+/// Without any sound device, OpenAL fails to open one, and apps don't expect
+/// that. Make it pretend instead. This has to happen before it's first used.
+#[cfg(windows)]
+fn play_silence_without_speakers() {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn waveOutGetNumDevs() -> u32;
+    }
+    extern "C" {
+        // OpenAL Soft reads the C library's copy of the variables, which
+        // [std::env::set_var] doesn't change.
+        fn _putenv(assignment: *const std::ffi::c_char) -> std::ffi::c_int;
+    }
+    unsafe {
+        if waveOutGetNumDevs() == 0 {
+            log!("There's no sound device, so apps will be silent.");
+            _putenv(c"ALSOFT_DRIVERS=null".as_ptr());
+        }
     }
 }
 
