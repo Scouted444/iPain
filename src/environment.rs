@@ -97,6 +97,8 @@ impl std::fmt::Debug for Thread {
 pub struct Environment {
     /// Reference point for various timing functions.
     pub startup_time: Instant,
+    /// What the user passes to the app, without the path of the app
+    pub app_args: Vec<String>,
     pub bundle: NullableBox<bundle::Bundle>,
     pub fs: NullableBox<fs::Fs>,
     /// The window is only absent when running in headless mode.
@@ -303,6 +305,9 @@ fn open_source_library(path: &str) -> Option<Vec<u8>> {
     let name = path.rsplit('/').next()?;
     let file = match name {
         "libc++.1.dylib" | "libc++abi.dylib" | "libunwind.dylib" => "libc++.1.dylib".to_string(),
+        // Not a library that the open-source Swift has, just enough for apps
+        // that use it for launching.
+        "SwiftUI" if path.starts_with("/System/") => "swift/libswiftSwiftUI.dylib".to_string(),
         _ if name.starts_with("libswift") => format!("swift/{name}"),
         _ => return None,
     };
@@ -767,9 +772,10 @@ impl Environment {
 
                         let bin_path_apple_key = format!("executable_path={}", bin_path.as_str());
 
+                        let args = env.app_args.clone();
                         let argv = Vec::from_iter(
                             std::iter::once(bin_path.as_str())
-                                .chain(app_args.iter().map(|s| s.as_str())),
+                                .chain(args.iter().map(|s| s.as_str())),
                         );
                         let envp = envp_ref_list.as_slice();
                         let apple = &[bin_path_apple_key.as_str()];
@@ -813,6 +819,7 @@ impl Environment {
 
         let mut env = Environment {
             startup_time,
+            app_args,
             bundle: NullableBox::new(bundle),
             fs: NullableBox::new(fs),
             window,
@@ -976,6 +983,7 @@ impl Environment {
     /// any real problems, just a null pointer deref.
     unsafe fn new_fake() -> Self {
         Self {
+            app_args: Vec::new(),
             startup_time: Instant::now(),
             bundle: NullableBox::null(),
             fs: NullableBox::null(),

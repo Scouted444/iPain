@@ -132,7 +132,8 @@ EXPORT int os_sync_wait_on_address(void *a, uint64_t value, size_t size, uint32_
 
 // === Program ===
 static int argc_; static char **argv_, **envp_; EXPORT char **environ; EXPORT const char *__progname = "app";
-__attribute__((constructor)) static void setUp(void) { _ipain_arguments(&argc_, &argv_, &envp_); environ = envp_; if (argc_) { const char *slash = strrchr(argv_[0], '/'); __progname = slash ? slash + 1 : argv_[0]; } }
+extern void *pthread_self(void); static void *mainThread; EXPORT int pthread_main_np(void) { return pthread_self() == mainThread; }
+__attribute__((constructor)) static void setUp(void) { mainThread = pthread_self(); _ipain_arguments(&argc_, &argv_, &envp_); environ = envp_; if (argc_) { const char *slash = strrchr(argv_[0], '/'); __progname = slash ? slash + 1 : argv_[0]; } }
 EXPORT int *_NSGetArgc(void) { return &argc_; } EXPORT char ***_NSGetArgv(void) { return &argv_; } EXPORT char ***_NSGetEnviron(void) { return &environ; } EXPORT const char *getprogname(void) { return __progname; }
 EXPORT _Noreturn void abort(void) { _ipain_abort("the app gave up (abort)"); __builtin_unreachable(); }
 EXPORT _Noreturn void __assert_rtn(const char *function, const char *file, int line, const char *what) { char m[1024]; snprintf(m, sizeof m, "%s (%s:%d)", what, file ? file : "?", line); _ipain_abort(m); __builtin_unreachable(); }
@@ -276,3 +277,16 @@ EXPORT int pthread_rwlock_rdlock(struct rwlock *l) { return rwTake(l, 0, 1); } E
 EXPORT int pthread_rwlock_wrlock(struct rwlock *l) { return rwTake(l, 1, 1); } EXPORT int pthread_rwlock_trywrlock(struct rwlock *l) { return rwTake(l, 1, 0); }
 EXPORT int pthread_rwlock_unlock(struct rwlock *l) { pthread_mutex_lock(&rwMutex); l->state = l->state < 0 ? 0 : l->state - 1; if (!l->state) pthread_cond_broadcast(&rwCondition); pthread_mutex_unlock(&rwMutex); return 0; }
 EXPORT int pthread_rwlockattr_init(void *a) { return 0; } EXPORT int pthread_rwlockattr_destroy(void *a) { return 0; } EXPORT int pthread_rwlockattr_setpshared(void *a, int s) { return 0; }
+
+// === International domain names ===
+// Names that are plain ASCII already are the only ones that work.
+struct uidnaInfo { int16_t size; int8_t isTransitional, reserved; uint32_t errors; int32_t reserved2, reserved3; };
+EXPORT void *uidna_openUTS46(uint32_t options, int *status) { static int it; return &it; } EXPORT void uidna_close(void *u) {}
+static int uidnaCopy(const uint16_t *s, int n, uint16_t *o, int capacity, struct uidnaInfo *info, int *status) { if (n < 0) for (n = 0; s[n]; n++); if (info) info->errors = 0; for (int i = 0; i < n; i++) { if (s[i] > 127 && info) info->errors |= 0x80; if (i < capacity) o[i] = s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i]; } if (n < capacity) o[n] = 0; else if (n > capacity) *status = 15; return n; }
+EXPORT int uidna_nameToASCII(void *u, const uint16_t *s, int n, uint16_t *o, int c, struct uidnaInfo *i, int *e) { return uidnaCopy(s, n, o, c, i, e); } EXPORT int uidna_nameToUnicode(void *u, const uint16_t *s, int n, uint16_t *o, int c, struct uidnaInfo *i, int *e) { return uidnaCopy(s, n, o, c, i, e); }
+
+// === Functions of Swift libraries that are newer than the ones we have ===
+struct frameRates { float minimum, maximum, preferred; };
+/// CAFrameRateRange.init(minimum: Float, maximum: Float, preferred: Float?)
+EXPORT struct frameRates frameRateRange(float minimum, float maximum, uint64_t preferred) __asm__("_$sSo16CAFrameRateRangeV10QuartzCoreE7minimum7maximum9preferredABSf_S2fSgtcfC");
+struct frameRates frameRateRange(float minimum, float maximum, uint64_t preferred) { union { uint32_t i; float f; } p = {(uint32_t)preferred}; struct frameRates r = {minimum, maximum, preferred >> 32 & 1 ? 0 : p.f}; return r; }
