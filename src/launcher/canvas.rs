@@ -1,0 +1,265 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+//! Drawing for the library window: rectangles, text and images.
+
+use crate::font::{Font, TextAlignment, WrapMode};
+use crate::image::Image;
+
+pub type Color = (u8, u8, u8);
+
+/// Position and size, before scaling for the display
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+impl Rect {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
+    }
+    pub fn inset(&self, by: f32) -> Rect {
+        Rect::new(
+            self.x + by,
+            self.y + by,
+            self.width - by * 2.0,
+            self.height - by * 2.0,
+        )
+    }
+}
+
+pub struct Fonts {
+    pub regular: Font,
+    pub bold: Font,
+    /// The text of different fonts isn't equally large at the same size.
+    pub size_factor: f32,
+}
+impl Fonts {
+    pub fn load() -> Fonts {
+        // Look like other programs on Windows.
+        if let Some(windows) = std::env::var_os("WINDIR") {
+            let fonts = std::path::Path::new(&windows).join("Fonts");
+            let read = |name| std::fs::read(fonts.join(name)).ok();
+            if let (Some(regular), Some(bold)) = (read("segoeui.ttf"), read("seguisb.ttf")) {
+                return Fonts {
+                    regular: Font::from_vec(regular),
+                    bold: Font::from_vec(bold),
+                    size_factor: 1.33,
+                };
+            }
+        }
+        Fonts {
+            regular: Font::sans_regular(),
+            bold: Font::sans_bold(),
+            size_factor: 1.0,
+        }
+    }
+}
+
+/// An image that has been scaled down to the size it's needed in.
+pub struct Picture {
+    size: usize,
+    /// Red, green, blue and alpha, premultiplied
+    pixels: Vec<[u8; 4]>,
+}
+impl Picture {
+    /// Scale a square image. Every pixel is the average of an area.
+    pub fn new(image: &Image, size: usize) -> Picture {
+        let (width, height) = image.dimensions();
+        let (width, height) = (width as usize, height as usize);
+        let source = image.pixels();
+        let mut pixels = Vec::with_capacity(size * size);
+        for y in 0..size {
+            for x in 0..size {
+                let columns = x * width / size..((x + 1) * width).div_ceil(size).max(1);
+                let rows = y * height / size..((y + 1) * height).div_ceil(size).max(1);
+                let mut sums = [0u32; 4];
+                let count = (columns.len() * rows.len()) as u32;
+                for row in rows {
+                    for column in columns.clone() {
+                        let offset = (row * width + column) * 4;
+                        for (sum, &value) in sums.iter_mut().zip(&source[offset..offset + 4]) {
+                            *sum += u32::from(value);
+                        }
+                    }
+                }
+                pixels.push(sums.map(|sum| (sum / count) as u8));
+            }
+        }
+        Picture { size, pixels }
+    }
+}
+
+pub struct Canvas {
+    pub width: usize,
+    pub height: usize,
+    /// Pixels per unit
+    pub scale: f32,
+    /// Blue, green, red and an unused byte
+    pub pixels: Vec<u8>,
+}
+impl Canvas {
+    pub fn new(width: usize, height: usize, scale: f32) -> Canvas {
+        Canvas {
+            width,
+            height,
+            scale,
+            pixels: vec![255; width * height * 4],
+        }
+    }
+    /// Size in units
+    pub fn size(&self) -> (f32, f32) {
+        (
+            self.width as f32 / self.scale,
+            self.height as f32 / self.scale,
+        )
+    }
+
+    fn blend(&mut self, x: i32, y: i32, color: Color, alpha: f32) {
+        if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
+            return;
+        }
+        let offset = (y as usize * self.width + x as usize) * 4;
+        let pixel = &mut self.pixels[offset..offset + 3];
+        for (out, new) in pixel.iter_mut().zip([color.2, color.1, color.0]) {
+            *out = (f32::from(*out) + (f32::from(new) - f32::from(*out)) * alpha).round() as u8;
+        }
+    }
+
+    pub fn fill(&mut self, rect: Rect, color: Color) {
+        self.fill_round(rect, 0.0, color, 1.0);
+    }
+    /// Fill a rectangle with round corners.
+    pub fn fill_round(&mut self, rect: Rect, radius: f32, color: Color, alpha: f32) {
+        let scale = self.scale;
+        // Straight edges should be sharp.
+        let (x0, y0) = ((rect.x * scale).round(), (rect.y * scale).round());
+        let x1 = ((rect.x + rect.width) * scale).round();
+        let y1 = ((rect.y + rect.height) * scale).round();
+        let radius = radius * scale;
+        for y in y0.max(0.0) as i32..y1.min(self.height as f32) as i32 {
+            for x in x0.max(0.0) as i32..x1.min(self.width as f32) as i32 {
+                let mut coverage = 1.0;
+                if radius > 0.0 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let dx = (x0 + radius - px).max(px - (x1 - radius)).max(0.0);
+                    let dy = (y0 + radius - py).max(py - (y1 - radius)).max(0.0);
+                    if dx > 0.0 && dy > 0.0 {
+                        coverage = (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+                    }
+                }
+                self.blend(x, y, color, coverage * alpha);
+            }
+        }
+    }
+    /// A filled rectangle with a border that's one pixel wide
+    pub fn bordered(&mut self, rect: Rect, radius: f32, fill: Color, border: Color) {
+        self.fill_round(rect, radius, border, 1.0);
+        let line = self.scale.round().max(1.0) / self.scale;
+        self.fill_round(rect.inset(line), radius - line, fill, 1.0);
+    }
+
+    pub fn picture(&mut self, picture: &Picture, x: f32, y: f32, alpha: f32) {
+        let (x, y) = (
+            (x * self.scale).round() as i32,
+            (y * self.scale).round() as i32,
+        );
+        for (i, &[r, g, b, a]) in picture.pixels.iter().enumerate() {
+            if a == 0 {
+                continue;
+            }
+            let undo = |channel: u8| (u32::from(channel) * 255 / u32::from(a)).min(255) as u8;
+            self.blend(
+                x + (i % picture.size) as i32,
+                y + (i / picture.size) as i32,
+                (undo(r), undo(g), undo(b)),
+                f32::from(a) / 255.0 * alpha,
+            );
+        }
+    }
+
+    /// Draw text in at most `max_lines` lines. Returns how much vertical space
+    /// it needs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &mut self,
+        font: &Font,
+        size: f32,
+        text: &str,
+        (x, y): (f32, f32),
+        width: f32,
+        centered: bool,
+        color: Color,
+        max_lines: usize,
+    ) -> f32 {
+        let scale = self.scale;
+        let size = size * scale;
+        let wrap = Some((width * scale, WrapMode::Word));
+        // Shorten it if necessary.
+        let mut text = text.to_string();
+        let lines = font.break_lines(size, &text, wrap);
+        if lines.len() > max_lines {
+            let mut kept: Vec<String> = lines[..max_lines]
+                .iter()
+                .map(|(_, line)| line.to_string())
+                .collect();
+            let last = kept.last_mut().unwrap();
+            last.push('…');
+            while font.calculate_text_size(size, last, None).0 > width * scale && last.len() > 4 {
+                last.pop();
+                last.pop();
+                last.push('…');
+            }
+            text = kept.join("\n");
+        }
+        let (_, height) = font.calculate_text_size(size, &text, wrap);
+        let (x, alignment) = if centered {
+            (x + width / 2.0, TextAlignment::Center)
+        } else {
+            (x, TextAlignment::Left)
+        };
+        // The clipping of draw() doesn't know about alignment, but the text is
+        // already split into lines that fit.
+        let mut top = (y * scale).round();
+        let count = font.break_lines(size, &text, wrap).len().max(1) as f32;
+        for (_, line) in font.break_lines(size, &text, wrap) {
+            let alignment = match alignment {
+                TextAlignment::Center => TextAlignment::Center,
+                _ => TextAlignment::Left,
+            };
+            let origin = ((x * scale).round(), top);
+            font.draw(size, line, origin, None, alignment, |glyph| {
+                let (left, top) = glyph.origin();
+                let (glyph_width, glyph_height) = glyph.dimensions();
+                for row in 0..glyph_height {
+                    for column in 0..glyph_width {
+                        let coverage = glyph.pixel_at((column, row));
+                        if coverage > 0.0 {
+                            self.blend(
+                                left as i32 + column,
+                                top as i32 + row,
+                                color,
+                                // Makes thin text a bit easier to read.
+                                coverage.min(1.0).powf(0.8),
+                            );
+                        }
+                    }
+                }
+            });
+            top += (height / count).ceil();
+        }
+        height / scale
+    }
+}

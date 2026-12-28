@@ -1,0 +1,288 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+//! Functions that the Objective-C side of Metal calls.
+//!
+//! Part of ipasim, not of upstream touchHLE.
+//!
+//! All objects are represented by a number. 0 always means that creating
+//! something failed, or that there is nothing.
+
+use super::render::{Renderer, SamplerSettings};
+use crate::dyld::{export_c_func, FunctionExports};
+use crate::frameworks::core_animation::ca_eagl_layer::present_pixels;
+use crate::mem::{ConstPtr, ConstVoidPtr, Mem, MutPtr};
+use crate::modern::report_missing;
+use crate::objc::id;
+use crate::window::{GLContext, GLVersion};
+use crate::Environment;
+use touchHLE_gl_bindings::gl33core as gl;
+
+pub struct State {
+    context: GLContext,
+    renderer: Renderer,
+}
+
+/// Call a function with the OpenGL context for Metal being current. Returns the
+/// default value if Metal isn't available.
+fn with_renderer<T: Default>(
+    env: &mut Environment,
+    function: impl FnOnce(&mut Renderer, &mut Mem) -> T,
+) -> T {
+    // Graphics drivers need a lot of stack space for compiling shaders, so none
+    // of this can happen on the small stack of an emulated thread.
+    struct Wrapper<T>(T);
+    // SAFETY: It's still the same thread.
+    unsafe impl<T> Send for Wrapper<T> {}
+    impl<T> Wrapper<T> {
+        fn into_inner(self) -> T {
+            self.0
+        }
+    }
+    let mut state = env.framework_state.modern.metal.take();
+    let mem: *mut Mem = &mut *env.mem;
+    let wrapper = Wrapper((&mut state, mem, function));
+    let res = env.on_parent_stack_in_coroutine(move |window, _| {
+        let (state, mem, function) = wrapper.into_inner();
+        if state.is_none() {
+            let context = match window.create_gl_context(GLVersion::GL33Core) {
+                Ok(context) => context,
+                Err(e) => {
+                    report_missing(format!(
+                        "Metal needs OpenGL 3.3, but this computer's graphics driver doesn't \
+                         support it ({e})"
+                    ));
+                    return T::default();
+                }
+            };
+            let renderer = unsafe {
+                window.make_gl_context_current(&context);
+                gl::load_with(|name| window.gl_get_proc_address(name));
+                Renderer::new()
+            };
+            *state = Some(State { context, renderer });
+        }
+        let state = state.as_mut().unwrap();
+        // SAFETY: Nothing else can access the memory in the meantime.
+        let mem = unsafe {
+            window.make_gl_context_current(&state.context);
+            &mut *mem
+        };
+        function(&mut state.renderer, mem)
+    });
+    env.framework_state.modern.metal = state;
+    res
+}
+
+fn read_words(mem: &Mem, words: ConstPtr<u32>, count: u32) -> Vec<u32> {
+    mem.bytes_at(words.cast::<u8>(), count * 4)
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect()
+}
+fn read_array<const N: usize>(mem: &Mem, words: ConstPtr<u32>) -> [u32; N] {
+    read_words(mem, words, N as u32).try_into().unwrap()
+}
+/// Write a string that ends with a null byte. It's shortened if necessary.
+fn write_string(mem: &mut Mem, out: MutPtr<u8>, size: u32, string: &str) {
+    let bytes = &string.as_bytes()[..string.len().min(size as usize - 1)];
+    let out = mem.bytes_at_mut(out, bytes.len() as u32 + 1);
+    out[..bytes.len()].copy_from_slice(bytes);
+    out[bytes.len()] = 0;
+}
+
+fn _ipm_available(env: &mut Environment) -> bool {
+    with_renderer(env, |_, _| true)
+}
+fn _ipm_delete(env: &mut Environment, object: u32) {
+    with_renderer(env, |renderer, _| unsafe { renderer.delete(object) })
+}
+
+fn _ipm_buffer(env: &mut Environment, address: ConstVoidPtr, size: u32) -> u32 {
+    with_renderer(env, |renderer, _| unsafe {
+        renderer.new_buffer(address.to_bits(), size)
+    })
+}
+
+/// `settings`: type, format, width, height, depth, layers, levels, samples
+fn _ipm_texture(env: &mut Environment, settings: ConstPtr<u32>) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let [kind, format, width, height, depth, layers, levels, samples] =
+            read_array(mem, settings);
+        unsafe {
+            renderer.new_texture(kind, format, width, height, depth, layers, levels, samples)
+        }
+    })
+}
+/// `args`: level, layer, x, y, z, width, height, depth, bytes per row, bytes
+/// per image
+fn _ipm_upload(env: &mut Environment, texture: u32, args: ConstPtr<u32>, bytes: ConstVoidPtr) {
+    with_renderer(env, |renderer, mem| {
+        let [level, layer, x, y, z, width, height, depth, bytes_per_row, bytes_per_image] =
+            read_array(mem, args);
+        unsafe {
+            renderer.upload(
+                mem,
+                texture,
+                level,
+                layer,
+                [x, y, z],
+                [width, height, depth],
+                bytes.to_bits(),
+                bytes_per_row,
+                bytes_per_image,
+            )
+        }
+    })
+}
+/// `args` are the same as for [_ipm_upload].
+fn _ipm_download(env: &mut Environment, texture: u32, args: ConstPtr<u32>, bytes: MutPtr<u8>) {
+    with_renderer(env, |renderer, mem| {
+        let [level, layer, x, y, z, width, height, depth, bytes_per_row, bytes_per_image] =
+            read_array(mem, args);
+        for i in 0..depth {
+            unsafe {
+                renderer.download(
+                    mem,
+                    texture,
+                    level,
+                    layer + z + i,
+                    [x, y, width, height],
+                    bytes.to_bits() + i * bytes_per_image,
+                    bytes_per_row,
+                )
+            }
+        }
+    })
+}
+
+/// `args` are the members of [SamplerSettings], in order.
+fn _ipm_sampler(env: &mut Environment, args: ConstPtr<u32>) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let [min_filter, mag_filter, mip_filter, s, t, r, anisotropy, min_lod, max_lod, compare, border] =
+            read_array(mem, args);
+        let settings = SamplerSettings {
+            min_filter,
+            mag_filter,
+            mip_filter,
+            address_modes: [s, t, r],
+            anisotropy,
+            min_lod: f32::from_bits(min_lod),
+            max_lod: f32::from_bits(max_lod),
+            compare,
+            border,
+        };
+        unsafe { renderer.new_sampler(&settings) }
+    })
+}
+
+fn _ipm_library(
+    env: &mut Environment,
+    data: ConstPtr<u8>,
+    size: u32,
+    error: MutPtr<u8>,
+    error_size: u32,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let result = renderer.new_library(mem.bytes_at(data, size));
+        result.unwrap_or_else(|e| {
+            report_missing(format!("Metal shader library: {}", e));
+            write_string(mem, error, error_size, &e);
+            0
+        })
+    })
+}
+/// Get the name of a function in a library. Returns its `MTLFunctionType`, or 0
+/// if there are no more.
+fn _ipm_function(
+    env: &mut Environment,
+    library: u32,
+    index: u32,
+    name: MutPtr<u8>,
+    name_size: u32,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        match renderer.library_function(library, index as usize) {
+            Some((string, kind)) => {
+                write_string(mem, name, name_size, string);
+                kind
+            }
+            None => 0,
+        }
+    })
+}
+
+fn _ipm_pipeline(
+    env: &mut Environment,
+    vertex: ConstPtr<u32>,
+    fragment: ConstPtr<u32>,
+    settings: ConstPtr<u32>,
+    settings_count: u32,
+    error: MutPtr<u8>,
+    error_size: u32,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let function = |mem: &Mem, ptr: ConstPtr<u32>| {
+            let [library, index] = read_array(mem, ptr);
+            (library, index as usize)
+        };
+        let vertex = function(mem, vertex);
+        let fragment = (!fragment.is_null()).then(|| function(mem, fragment));
+        let settings = read_words(mem, settings, settings_count);
+        let result = unsafe { renderer.new_pipeline(vertex, fragment, &settings) };
+        result.unwrap_or_else(|e| {
+            report_missing(format!("Metal shader: {}", e));
+            write_string(mem, error, error_size, &e);
+            0
+        })
+    })
+}
+
+fn _ipm_depth_stencil(env: &mut Environment, settings: ConstPtr<u32>, count: u32) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        renderer.new_depth_stencil(&read_words(mem, settings, count))
+    })
+}
+
+/// Execute a list of commands, see [super::render::command].
+fn _ipm_commit(env: &mut Environment, commands: ConstPtr<u32>, count: u32) {
+    with_renderer(env, |renderer, mem| {
+        let commands = read_words(mem, commands, count);
+        unsafe { renderer.execute(mem, &commands) }
+    })
+}
+
+/// Make a texture the content of a layer.
+fn _ipm_present(env: &mut Environment, texture: u32, layer: id) {
+    let result = with_renderer(env, |renderer, _| unsafe {
+        renderer.read_for_presenting(texture)
+    });
+    if let Some((pixels, width, height)) = result {
+        present_pixels(env, layer, pixels, width, height);
+    }
+}
+
+/// Tell the user why an app might not work.
+fn _ipm_missing(env: &mut Environment, what: ConstPtr<u8>) {
+    let what = env.mem.cstr_at_utf8(what).unwrap_or_default().to_string();
+    report_missing(format!("Metal: {}", what));
+}
+
+pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(_ipm_available()),
+    export_c_func!(_ipm_delete(_)),
+    export_c_func!(_ipm_buffer(_, _)),
+    export_c_func!(_ipm_texture(_)),
+    export_c_func!(_ipm_upload(_, _, _)),
+    export_c_func!(_ipm_download(_, _, _)),
+    export_c_func!(_ipm_sampler(_)),
+    export_c_func!(_ipm_library(_, _, _, _)),
+    export_c_func!(_ipm_function(_, _, _, _)),
+    export_c_func!(_ipm_pipeline(_, _, _, _, _, _)),
+    export_c_func!(_ipm_depth_stencil(_, _)),
+    export_c_func!(_ipm_commit(_, _)),
+    export_c_func!(_ipm_present(_, _)),
+    export_c_func!(_ipm_missing(_)),
+];

@@ -1,0 +1,12 @@
+[build]
+# the documentation for the ipasim crate is intended to include private items
+# alas this isn't scoped to that crate!
+rustdocflags = ["--document-private-items"]
+
+# Windows doesn't come with the C++ library from MinGW, so it has to become part
+# of the .exe file.
+[env]
+CXXSTDLIB_x86_64_pc_windows_gnu = ""
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-args=-Wl,-Bstatic -lstdc++ -lgcc_eh -lgcc -lmingwex -lmingw32 -lmsvcrt -lkernel32 -static-libgcc"]

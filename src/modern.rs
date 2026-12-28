@@ -1,0 +1,126 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+//! Support for apps built for iOS 4 and later.
+//!
+//! Part of ipasim, not of upstream touchHLE.
+//!
+//! touchHLE itself targets iPhone OS 2 and 3. Everything that newer apps expect
+//! on top of that lives in here, as far as possible, so that ipasim can keep up
+//! with touchHLE without painful merges:
+//!
+//! - [EXTENSIONS] adds methods to classes that touchHLE already implements. It
+//!   works like an Objective-C category: the superclass given in the
+//!   `@implementation` is ignored, and an existing method of the same name is
+//!   replaced.
+//! - [DYLIB] has entirely new classes, constants and functions.
+//!
+//! ARC and blocks are in [crate::objc], and Grand Central Dispatch is in
+//! [crate::libc::dispatch].
+
+use crate::objc::{id, ClassExports, ClassTemplate};
+use crate::Environment;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Mutex;
+
+pub mod foundation;
+pub mod path;
+pub mod support;
+pub mod view;
+
+pub const EXTENSIONS: &[ClassExports] = &[foundation::EXTENSIONS, path::EXTENSIONS, view::EXTENSIONS];
+
+pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
+    // Not a real library, but the linker searches all of them anyway.
+    path: "/.ipasim/Modern.dylib",
+    aliases: &[],
+    class_exports: &[foundation::CLASSES, path::CLASSES, view::CLASSES],
+    constant_exports: &[support::CONSTANTS],
+    function_exports: &[path::FUNCTIONS, support::FUNCTIONS, crate::metal::api::FUNCTIONS],
+};
+
+#[derive(Default)]
+pub struct State {
+    pub(crate) view: view::State,
+    support: support::State,
+    pub(crate) metal: Option<crate::metal::api::State>,
+}
+
+/// Get all the extensions for the class with some name.
+pub fn extensions_for(name: &str) -> impl Iterator<Item = &'static ClassTemplate> + '_ {
+    EXTENSIONS
+        .iter()
+        .copied()
+        .flatten()
+        .filter(move |(class_name, _)| *class_name == name)
+        .map(|(_, template)| template)
+}
+
+/// Called when an object's reference count hits zero, before `dealloc`.
+pub fn object_will_dealloc(env: &mut Environment, object: id) {
+    view::object_will_dealloc(env, object);
+}
+
+/// The minimum iOS version an app supports decides things like whether buttons
+/// have borders. (Apple looks at the SDK version, but this is a good proxy.)
+pub fn is_ios7_app(env: &Environment) -> bool {
+    minimum_ios_version(&env.bundle) >= 7
+}
+
+/// Get the major version of the minimum iOS version an app supports.
+pub fn minimum_ios_version(bundle: &crate::bundle::Bundle) -> u32 {
+    minimum_ios_version_exact(bundle).0
+}
+/// Major and minor version, see [minimum_ios_version].
+pub fn minimum_ios_version_exact(bundle: &crate::bundle::Bundle) -> (u32, u32) {
+    let Some(version) = bundle.minimum_os_version() else {
+        return (2, 0);
+    };
+    let mut parts = version.split('.').map(|part| part.parse().ok());
+    (
+        parts.next().flatten().unwrap_or(2),
+        parts.next().flatten().unwrap_or(0),
+    )
+}
+
+static MISSING_FEATURES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Record that an app wanted to use something that isn't implemented. The
+/// launcher looks for these lines in the log to explain why an app doesn't work
+/// right. Each feature is only reported once.
+pub fn report_missing(feature: String) {
+    if MISSING_FEATURES.lock().unwrap().insert(feature.clone()) {
+        echo!("[missing] {}", feature);
+    }
+}
+
+/// Some constants are missing because nobody has got around to adding them. If
+/// the name looks like that of a string constant (notification names,
+/// dictionary keys and so on), then using the name as the value is nearly
+/// always right, or at least harmless.
+pub fn guess_string_constant(symbol: &str) -> Option<&'static str> {
+    static GUESSED: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+
+    let name = symbol.strip_prefix('_')?;
+    const PREFIXES: &[&str] = &[
+        "NS", "UI", "kCF", "kCA", "kCG", "kCT", "kSec", "AV", "MP", "SK", "GK", "MF", "kUTType",
+    ];
+    const HINTS: &[&str] = &[
+        "Notification", "Key", "Attribute", "Name", "Domain", "Mode", "Category", "Identifier",
+        "Type", "Option", "Preset", "Exception", "Class",
+    ];
+    let looks_like_string = PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        && (HINTS.iter().any(|hint| name.contains(hint)) || name.starts_with('k'));
+    if !looks_like_string {
+        return None;
+    }
+    let mut guessed = GUESSED.lock().unwrap();
+    let guessed = guessed.get_or_insert_with(HashMap::new);
+    Some(
+        guessed
+            .entry(name.to_string())
+            .or_insert_with(|| Box::leak(name.to_string().into_boxed_str())),
+    )
+}
