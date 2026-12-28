@@ -16,7 +16,7 @@ mkdir -p out
 # Everything in one library. It only uses the C library besides that.
 xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -dynamiclib -nostdlib -o out/libc++.1.dylib \
 	-Wl,-all_load build/lib/libc++.a build/lib/libc++abi.a build/lib/libunwind.a -lSystem \
-	-install_name /usr/lib/libc++.1.dylib -Wl,-x -Wl,-undefined,dynamic_lookup
+	-install_name /usr/lib/libc++.1.dylib -Wl,-x -Wl,-not_for_dyld_shared_cache
 xcrun nm -gU out/libc++.1.dylib | wc -l
 xcrun nm -u out/libc++.1.dylib > out/cxx-needs.txt
 cp $SRC/libcxx/LICENSE.TXT out/LICENSE-LLVM.txt
