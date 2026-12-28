@@ -5,7 +5,7 @@
  */
 //! Formats of textures and vertices.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 
 use touchHLE_gl_bindings::gl33core as gl;
 use touchHLE_gl_bindings::gl33core::types::*;

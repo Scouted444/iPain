@@ -6,7 +6,7 @@ information.
 
 ---
 
-ipasim is based on touchHLE (https://touchhle.org/), with changes and additions
+iPain is based on touchHLE (https://touchhle.org/), with changes and additions
 that aren't part of touchHLE and that its authors aren't responsible for. It
 continues the idea, but not the code, of the original ipasim
 (https://github.com/ipasimulator/ipasim).

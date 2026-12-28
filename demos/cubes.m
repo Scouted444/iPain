@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 // Demo for Metal: 3D with depth, lighting, a texture and instances
-#import "ipasim_metal.h"
+#import "ipain_metal.h"
 typedef struct { float p[3], n[3]; } Packed;
 typedef struct { float mvp[16], rot[16], light[4], ambient, unused[3]; } Uniforms;
 @interface CubeView : UIView { id<MTLDevice> _device; id<MTLCommandQueue> _queue; id<MTLRenderPipelineState> _pipeline; id<MTLDepthStencilState> _depthState; id<MTLBuffer> _vertices, _uniforms; id<MTLTexture> _texture, _depth; int _frame; float _spin; } @end

@@ -5,7 +5,7 @@
  */
 //! Reader for `.metallib` files, which contain the compiled shaders of an app.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 
 use super::bitcode::Res;
 

@@ -65,32 +65,32 @@ fn judge(facts: &Facts) -> (Verdict, String) {
     } else if uses("SwiftUI") {
         (
             Verdict::Bad,
-            "Made with SwiftUI. That only exists as part of iOS, and ipasim has no replacement.",
+            "Made with SwiftUI. That only exists as part of iOS, and iPain has no replacement.",
         )
     } else if uses("libswiftCore") {
         (
             Verdict::Bad,
-            "Written in Swift. ipasim can only run apps written in Objective-C, C or C++.",
+            "Written in Swift. iPain can only run apps written in Objective-C, C or C++.",
         )
     } else if uses("UnityFramework") {
         (
             Verdict::Doubtful,
-            "Made with Unity. ipasim can't run Unity games yet, so expect it to stop early.",
+            "Made with Unity. iPain can't run Unity games yet, so expect it to stop early.",
         )
     } else if facts.minimum_os > 15 {
         (
             Verdict::Doubtful,
-            "Needs a newer iOS than ipasim knows about (15).",
+            "Needs a newer iOS than iPain knows about (15).",
         )
     } else if facts.has_storyboard {
         (
             Verdict::Doubtful,
-            "Its screens come from a storyboard, which ipasim can't load yet. They may be empty.",
+            "Its screens come from a storyboard, which iPain can't load yet. They may be empty.",
         )
     } else if facts.needs_opengl_es_2 {
         (
             Verdict::Doubtful,
-            "Needs OpenGL ES 2 for its graphics. ipasim has OpenGL ES 1.1 and Metal.",
+            "Needs OpenGL ES 2 for its graphics. iPain has OpenGL ES 1.1 and Metal.",
         )
     } else if !facts.architectures.arm64 && facts.minimum_os > 4 {
         (
@@ -279,7 +279,7 @@ pub fn log_path(app: &App) -> PathBuf {
 pub struct LastRun {
     /// Why it stopped, if that wasn't on purpose
     pub crash: Option<String>,
-    /// Things the app wanted that ipasim doesn't have
+    /// Things the app wanted that iPain doesn't have
     pub missing: Vec<String>,
 }
 
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn explanations() {
-        let log = "ipasim\n[missing] function _foo\n[missing] function _foo\n\
+        let log = "iPain\n[missing] function _foo\n[missing] function _foo\n\
                    Panic at src/a.rs:1:2: It broke: badly\n[missing] class Bar\n";
         assert_eq!(
             explain(log),

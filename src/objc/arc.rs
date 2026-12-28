@@ -5,7 +5,7 @@
  */
 //! Automatic Reference Counting (ARC) runtime entry points (iOS 5+).
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! Resources:
 //! - Clang's [ARC runtime support](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#runtime-support)

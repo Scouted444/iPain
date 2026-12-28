@@ -6,7 +6,7 @@
 //! Prints copyright, authorship and license information.
 
 const MAIN_COPYRIGHT: &str = "
-ipasim is based on touchHLE (https://touchhle.org/), with changes and additions
+iPain is based on touchHLE (https://touchhle.org/), with changes and additions
 that aren't part of touchHLE and that its authors aren't responsible for. It
 continues the idea, but not the code, of the original ipasim
 (https://github.com/ipasimulator/ipasim).
@@ -149,34 +149,34 @@ information.
 // Apple is mentioned because the GPLv2 allows repeating the original source
 // code offer when non-commercially redistributing binaries.
 const INTERNAL_FSF_DYLIBS_DESCRIPTION: &str = "
-This distribution of ipasim includes binaries for the libgcc and libstdc++
+This distribution of iPain includes binaries for the libgcc and libstdc++
 libraries from the Free Software Foundation, as originally distributed by Apple:
 ";
 
 const INTERNAL_ZLIB_DYLIB_DESCRIPTION: &str = "
-This distribution of ipasim includes binaries for zlib (libz), available under
+This distribution of iPain includes binaries for zlib (libz), available under
 the following license:
 ";
 
 // We have a COPYING file for SQLite, but as the main source and resulting
 // binary are simply Public Domain, we can save some space here.
 const INTERNAL_SQLITE3_DYLIB_DESCRIPTION: &str = "
-This distribution of ipasim includes binaries for SQLite (libsqlite3),
+This distribution of iPain includes binaries for SQLite (libsqlite3),
 available under Public Domain.
 ";
 
 const INTERNAL_XML2_DYLIB_DESCRIPTION: &str = "
-This distribution of ipasim includes binaries for libxml2, available under
+This distribution of iPain includes binaries for libxml2, available under
 the following license:
 ";
 
 const INTERNAL_LIBERATION_FONTS_DESCRIPTION: &str = "
-This distribution of ipasim includes Liberation Sans fonts, available under
+This distribution of iPain includes Liberation Sans fonts, available under
 the following license:
 ";
 
 const INTERNAL_NOTO_FONTS_DESCRIPTION: &str = "
-This distribution of ipasim includes Noto Sans CJK fonts, available under the
+This distribution of iPain includes Noto Sans CJK fonts, available under the
 following license:
 ";
 

@@ -1,5 +1,5 @@
 [build]
-# the documentation for the ipasim crate is intended to include private items
+# the documentation for the iPain crate is intended to include private items
 # alas this isn't scoped to that crate!
 rustdocflags = ["--document-private-items"]
 

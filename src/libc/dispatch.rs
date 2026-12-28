@@ -5,7 +5,7 @@
  */
 //! Grand Central Dispatch (libdispatch, iOS 4+).
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! The main queue is drained by the main run loop. Work for other queues runs
 //! on guest threads that are spawned on demand and exit once the queue is
@@ -285,7 +285,7 @@ fn run_item(env: &mut Environment, queue: id, item: WorkItem) {
 }
 
 /// Entry point of worker threads. Takes ownership of a reference to the queue.
-fn _ipasim_dispatch_worker(env: &mut Environment, queue: MutVoidPtr) -> MutVoidPtr {
+fn _ipain_dispatch_worker(env: &mut Environment, queue: MutVoidPtr) -> MutVoidPtr {
     let queue: id = queue.cast();
     loop {
         let host_obj = env.objc.borrow_mut::<QueueHostObject>(queue);
@@ -320,10 +320,10 @@ fn spawn_workers_if_needed(env: &mut Environment, queue: id) {
         worker_fn
     } else {
         let host_fn: HostFunction =
-            &(_ipasim_dispatch_worker as fn(&mut Environment, MutVoidPtr) -> MutVoidPtr);
+            &(_ipain_dispatch_worker as fn(&mut Environment, MutVoidPtr) -> MutVoidPtr);
         let worker_fn =
             env.dyld
-                .create_guest_function(&mut env.mem, "__ipasim_dispatch_worker", host_fn);
+                .create_guest_function(&mut env.mem, "__ipain_dispatch_worker", host_fn);
         state(env).worker_fn = Some(worker_fn);
         worker_fn
     };

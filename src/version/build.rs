@@ -14,7 +14,7 @@ pub fn main() {
     let package_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = package_root.join("../..");
 
-    // Upstream uses `git describe`, but its tags aren't ipasim's versions.
+    // Upstream uses `git describe`, but its tags aren't iPain's versions.
     let toml_version = std::env::var("CARGO_PKG_VERSION").unwrap();
     rerun_if_changed(&workspace_root.join("Cargo.toml"));
     std::fs::write(out_dir.join("version.txt"), toml_version).unwrap();

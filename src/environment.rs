@@ -315,7 +315,7 @@ fn load_64bit_app(
     };
     let executable = load(executable_bytes, executable_path.file_name().unwrap())
         .map_err(|e| format!("Could not load executable: {e}"))?;
-    let support = load(crate::modern::support::LIBRARY, "libipasim.dylib")
+    let support = load(crate::modern::support::LIBRARY, "libipain.dylib")
         .map_err(|e| format!("Could not load support library: {e}"))?;
 
     let mut dylibs: Vec<mach_o::MachO> = Vec::new();
@@ -917,7 +917,7 @@ impl Environment {
     /// headless mode.
     pub fn window(&self) -> &window::Window {
         self.window.as_ref().expect(
-            "Tried to do something that needs a window, but ipasim is running in headless mode!",
+            "Tried to do something that needs a window, but iPain is running in headless mode!",
         )
     }
 
@@ -925,7 +925,7 @@ impl Environment {
     /// in headless mode.
     pub fn window_mut(&mut self) -> &mut window::Window {
         self.window.as_mut().expect(
-            "Tried to do something that needs a window, but ipasim is running in headless mode!",
+            "Tried to do something that needs a window, but iPain is running in headless mode!",
         )
     }
 

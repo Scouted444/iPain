@@ -36,7 +36,7 @@ pub fn main() {
     for dep in deps {
         // Exclude internal packages, they all use the same license and are
         // handled specially.
-        if dep.name.starts_with("touchHLE") || dep.name == "ipasim" {
+        if dep.name.starts_with("touchHLE") || dep.name == "ipain" {
             continue;
         }
 
@@ -110,8 +110,8 @@ pub fn main() {
         rerun_if_changed(&package_root.join("res/icon.ico"));
         winresource::WindowsResource::new()
             .set_icon("res/icon.ico")
-            .set("ProductName", "ipasim")
-            .set("FileDescription", "ipasim")
+            .set("ProductName", "iPain")
+            .set("FileDescription", "iPain")
             .set("LegalCopyright", "MPL-2.0, based on touchHLE")
             .compile()
             .unwrap();

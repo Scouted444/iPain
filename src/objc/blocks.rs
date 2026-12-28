@@ -5,7 +5,7 @@
  */
 //! Blocks runtime (iOS 4+).
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! A block is a guest-memory struct laid out by the compiler. The first field
 //! is an `isa` pointer, so blocks double as Objective-C objects, but unlike our

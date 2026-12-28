@@ -535,7 +535,7 @@ impl MachO {
                     }
                 }
                 LoadCommand::EncryptionInfo { id, .. } if id != 0 => {
-                    return Err("The executable is encrypted. ipasim can't run encrypted apps!");
+                    return Err("The executable is encrypted. iPain can't run encrypted apps!");
                 }
                 LoadCommand::LoadDyLib(DyLib { name, .. }) => {
                     dynamic_libraries.push(String::from(&*name));

@@ -5,7 +5,7 @@
  */
 //! Translation of Metal shaders from LLVM bitcode to GLSL.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! Apple calls the bitcode "AIR". It's normal LLVM bitcode, except that built-in
 //! functions are called `air.something`, and the metadata describes how

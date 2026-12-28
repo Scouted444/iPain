@@ -3,9 +3,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-// Declarations for Metal and MetalKit. See ipasim.h.
+// Declarations for Metal and MetalKit. See ipain.h.
 #pragma once
-#import "ipasim.h"
+#import "ipain.h"
 
 // === Values ===
 typedef struct { NSUInteger x, y, z; } MTLOrigin;

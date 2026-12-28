@@ -9,7 +9,7 @@ use std::fs::File;
 use std::sync::LazyLock;
 
 /// Environment variable with the path of the log file, if it's not the usual one
-pub const LOG_FILE_VARIABLE: &str = "IPASIM_LOG";
+pub const LOG_FILE_VARIABLE: &str = "IPAIN_LOG";
 
 /// Get a handle to the log file. This is only for use by logging macros!
 ///
@@ -20,7 +20,7 @@ pub fn get_log_file() -> &'static File {
     static LOG_FILE: LazyLock<File> = LazyLock::new(|| {
         // The library gives each app its own log.
         let path = std::env::var_os(LOG_FILE_VARIABLE).map_or_else(
-            || crate::paths::user_data_base_path().join("ipasim_log.txt"),
+            || crate::paths::user_data_base_path().join("iPain_log.txt"),
             std::path::PathBuf::from,
         );
         File::create(path).unwrap()
@@ -119,6 +119,6 @@ macro_rules! echo_no_panic {
     }
 }
 
-/// Put modules to enable [log_dbg] for here, e.g. "ipasim::mem" to see when
+/// Put modules to enable [log_dbg] for here, e.g. "ipain::mem" to see when
 /// memory is allocated and freed.
 pub const ENABLED_MODULES: &[&str] = &[];

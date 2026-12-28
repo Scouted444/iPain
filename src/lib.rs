@@ -94,8 +94,8 @@ pub extern "C" fn SDL_main(
 
     // Empty args: brings up app picker.
     match main([String::new()].into_iter()) {
-        Ok(_) => echo!("ipasim finished"),
-        Err(e) => echo!("ipasim errored: {e:?}"),
+        Ok(_) => echo!("iPain finished"),
+        Err(e) => echo!("iPain errored: {e:?}"),
     }
     0
 }
@@ -122,7 +122,7 @@ pub fn use_program_folder(mut args: Vec<String>) -> Vec<String> {
 
 const USAGE: &str = "\
 Usage:
-    ipasim [PATH] [OPTIONS]
+    iPain [PATH] [OPTIONS]
 
 PATH should be a path to a .app bundle or .ipa file.
 
@@ -149,7 +149,7 @@ pub fn main<T: Iterator<Item = String>>(args: T) -> Result<(), String> {
 
 fn run<T: Iterator<Item = String>>(mut args: T) -> Result<(), String> {
     echo!(
-        "ipasim {}{}{}, based on touchHLE (https://touchhle.org/)",
+        "iPain {}{}{}, based on touchHLE (https://touchhle.org/)",
         branding(),
         if branding().is_empty() { "" } else { " " },
         VERSION,

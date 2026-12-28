@@ -34,10 +34,10 @@ jobs:
         run: dev-scripts/build-windows.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ipasim-windows
-          path: target/ipasim-windows/
+          name: iPain-windows
+          path: target/iPain-windows/
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" target/ipasim-windows.zip --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" target/iPain-windows.zip --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

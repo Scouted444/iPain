@@ -397,10 +397,10 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
                    queue:(id)_queue
               usingBlock:(id)block {
     // TODO: use queue
-    let observer: id = msg_class![env; _ipasim_BlockObserver new];
+    let observer: id = msg_class![env; _ipain_BlockObserver new];
     let block = _Block_copy(env, block);
     env.objc.borrow_mut::<BlockObserverHostObject>(observer).block = block;
-    let sel = env.objc.lookup_selector("_ipasim_handleNotification:").unwrap();
+    let sel = env.objc.lookup_selector("_ipain_handleNotification:").unwrap();
     () = msg![env; this addObserver:observer selector:sel name:name object:object];
     // The center keeps the observer alive until it is removed. We don't get to
     // know when that happens, so it is leaked, which is harmless.
@@ -438,12 +438,12 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
 
-@implementation _ipasim_BlockObserver: NSObject
+@implementation _ipain_BlockObserver: NSObject
 
 + (id)alloc {
     env.objc.alloc_object(this, Box::<BlockObserverHostObject>::default(), &mut env.mem)
 }
-- (())_ipasim_handleNotification:(id)notification {
+- (())_ipain_handleNotification:(id)notification {
     let block = env.objc.borrow::<BlockObserverHostObject>(this).block;
     () = invoke_fn(env, block).call_from_host(env, (block, notification));
 }

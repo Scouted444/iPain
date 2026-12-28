@@ -3,8 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-// Allow the crate to have a non-snake-case name (ipasim).
-// This also allows items in the crate to have non-snake-case names.
+// The program is called iPain, which isn't how crates are usually written.
 #![allow(non_snake_case)]
 
 // Without this, Windows opens a terminal window together with the library.
@@ -24,8 +23,8 @@ fn main() -> std::process::ExitCode {
     }
     // Everything else is next to the program, no matter how it was started.
     let args: Vec<String> = std::env::args().collect();
-    let args = ipasim::use_program_folder(args);
-    match ipasim::main(args.into_iter()) {
+    let args = ipain::use_program_folder(args);
+    match ipain::main(args.into_iter()) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
     }

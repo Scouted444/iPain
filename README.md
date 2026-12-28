@@ -1,8 +1,8 @@
-# ipasim
+# iPain
 
-ipasim runs iPhone apps on Windows. It replaces [the original ipasim](https://github.com/ipasimulator/ipasim), which hasn't worked for years: that one was a Windows Store app with an expired certificate. This one is an ordinary program in a folder.
+iPain runs iPhone apps on Windows. It picks up the idea of [ipasim](https://github.com/ipasimulator/ipasim), a Windows Store app that hasn't worked for years because its certificate expired. iPain is new, and an ordinary program in a folder.
 
-It's a fork of [touchHLE](https://touchhle.org/), an emulator for games from the first years of the App Store. touchHLE is only for 32-bit apps up to iOS 4. ipasim adds:
+It's a fork of [touchHLE](https://touchhle.org/), an emulator for games from the first years of the App Store. touchHLE is only for 32-bit apps up to iOS 4. iPain adds:
 
 - **64-bit apps**, with minimum versions up to iOS 15
 - the parts of **modern UIKit** that they need: scenes, Auto Layout, stack views, table and collection views, navigation, tabs, alerts, gestures
@@ -32,9 +32,9 @@ For Windows, on Linux (or in WSL), with Rust, `mingw-w64`, `cmake`, `libboost-de
     git submodule update --init
     dev-scripts/build-windows.sh
 
-The result is in `target/ipasim-windows`. GitHub Actions does the same thing for every push, and makes a release for every tag that starts with `v`.
+The result is in `target/iPain-windows`. GitHub Actions does the same thing for every push, and makes a release for every tag that starts with `v`.
 
-For Linux, `cargo build --release`. Run `target/release/ipasim` from this directory.
+For Linux, `cargo build --release`. Run `target/release/iPain` from this directory.
 
 ## How it works
 
@@ -50,8 +50,8 @@ Useful for development: `cargo test --release --lib`, and `METALLIB=file.metalli
 
 ## Licence
 
-Source code: [Mozilla Public License 2.0](LICENSE), like touchHLE. Because of some libraries it contains, the finished program is under the GNU General Public License, version 3 or later. `ipasim --copyright` shows the details.
+Source code: [Mozilla Public License 2.0](LICENSE), like touchHLE. Because of some libraries it contains, the finished program is under the GNU General Public License, version 3 or later. `iPain --copyright` shows the details.
 
-Large parts of ipasim's additions were written with AI. touchHLE doesn't accept such contributions, so please don't send any of this there, and don't bother its developers with problems in ipasim.
+Large parts of iPain's additions were written with AI. touchHLE doesn't accept such contributions, so please don't send any of this there, and don't bother its developers with problems in iPain.
 
-iPhone and iOS are trademarks of Apple Inc. ipasim has nothing to do with Apple.
+iPhone and iOS are trademarks of Apple Inc. iPain has nothing to do with Apple.

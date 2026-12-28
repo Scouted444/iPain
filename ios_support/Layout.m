@@ -26,14 +26,14 @@ static NSMutableArray *gActive; // All active constraints
     res->_constant = c; res->_priority = 1000;
     return res;
 }
-- (void)setConstant:(CGFloat)c { if (c != _constant) { _constant = c; if (_active) _ipasim_set_needs_layout(); } }
-- (void)setPriority:(float)p { _priority = p; if (_active) _ipasim_set_needs_layout(); }
+- (void)setConstant:(CGFloat)c { if (c != _constant) { _constant = c; if (_active) _ipain_set_needs_layout(); } }
+- (void)setPriority:(float)p { _priority = p; if (_active) _ipain_set_needs_layout(); }
 - (void)setActive:(BOOL)active {
     if (active == _active) return;
     _active = active;
     if (!gActive) gActive = [NSMutableArray new];
     if (active) [gActive addObject:self]; else { NSUInteger i = [gActive indexOfObjectIdenticalTo:self]; if (i != NSNotFound) [gActive removeObjectAtIndex:i]; }
-    _ipasim_set_needs_layout();
+    _ipain_set_needs_layout();
 }
 + (void)activateConstraints:(NSArray *)a { for (NSLayoutConstraint *c in a) c.active = YES; }
 + (void)deactivateConstraints:(NSArray *)a { for (NSLayoutConstraint *c in a) c.active = NO; }
@@ -126,7 +126,7 @@ ANCHORS
 static char kInsets, kMargins, kGuides, kSlot, kWidth;
 void IPSetInsets(UIView *view, UIEdgeInsets i) {
     NSArray *a = objc_getAssociatedObject(view, &kInsets); if (a && [a[0] doubleValue] == i.top && [a[1] doubleValue] == i.left && [a[2] doubleValue] == i.bottom && [a[3] doubleValue] == i.right) return;
-    objc_setAssociatedObject(view, &kInsets, @[@(i.top), @(i.left), @(i.bottom), @(i.right)], 1); _ipasim_set_needs_layout(); }
+    objc_setAssociatedObject(view, &kInsets, @[@(i.top), @(i.left), @(i.bottom), @(i.right)], 1); _ipain_set_needs_layout(); }
 static UIEdgeInsets from_array(NSArray *a) { return UIEdgeInsetsMake([a[0] doubleValue], [a[1] doubleValue], [a[2] doubleValue], [a[3] doubleValue]); }
 
 @implementation UIView (Modern)
@@ -151,7 +151,7 @@ ANCHOR(NSLayoutYAxisAnchor, lastBaselineAnchor, LastBaseline)
     return UIEdgeInsetsMake(0, 0, 0, 0);
 }
 - (UIEdgeInsets)layoutMargins { NSArray *a = objc_getAssociatedObject(self, &kMargins); if (a) return from_array(a); if ([self isKindOfClass:[UIStackView class]]) return UIEdgeInsetsMake(0, 0, 0, 0); if (objc_getAssociatedObject(self, &kInsets)) return UIEdgeInsetsMake(0, 16, 0, 16); return UIEdgeInsetsMake(8, 8, 8, 8); }
-- (void)setLayoutMargins:(UIEdgeInsets)i { objc_setAssociatedObject(self, &kMargins, @[@(i.top), @(i.left), @(i.bottom), @(i.right)], 1); _ipasim_set_needs_layout(); }
+- (void)setLayoutMargins:(UIEdgeInsets)i { objc_setAssociatedObject(self, &kMargins, @[@(i.top), @(i.left), @(i.bottom), @(i.right)], 1); _ipain_set_needs_layout(); }
 - (void)setDirectionalLayoutMargins:(UIEdgeInsets)i { self.layoutMargins = i; }
 - (UIEdgeInsets)directionalLayoutMargins { return self.layoutMargins; }
 - (void)setPreservesSuperviewLayoutMargins:(BOOL)b {}
@@ -161,11 +161,11 @@ ANCHOR(NSLayoutYAxisAnchor, lastBaselineAnchor, LastBaseline)
 - (void)addConstraints:(NSArray *)a { [NSLayoutConstraint activateConstraints:a]; }
 - (void)removeConstraint:(NSLayoutConstraint *)c { c.active = NO; }
 - (void)removeConstraints:(NSArray *)a { [NSLayoutConstraint deactivateConstraints:a]; }
-- (void)invalidateIntrinsicContentSize { _ipasim_set_needs_layout(); }
-- (void)setContentHuggingPriority:(float)p forAxis:(NSInteger)a { _ipasim_set_priority(self, a ? 1 : 0, p); }
-- (void)setContentCompressionResistancePriority:(float)p forAxis:(NSInteger)a { _ipasim_set_priority(self, a ? 3 : 2, p); }
-- (float)contentHuggingPriorityForAxis:(NSInteger)a { return _ipasim_priority(self, a ? 1 : 0); }
-- (float)contentCompressionResistancePriorityForAxis:(NSInteger)a { return _ipasim_priority(self, a ? 3 : 2); }
+- (void)invalidateIntrinsicContentSize { _ipain_set_needs_layout(); }
+- (void)setContentHuggingPriority:(float)p forAxis:(NSInteger)a { _ipain_set_priority(self, a ? 1 : 0, p); }
+- (void)setContentCompressionResistancePriority:(float)p forAxis:(NSInteger)a { _ipain_set_priority(self, a ? 3 : 2, p); }
+- (float)contentHuggingPriorityForAxis:(NSInteger)a { return _ipain_priority(self, a ? 1 : 0); }
+- (float)contentCompressionResistancePriorityForAxis:(NSInteger)a { return _ipain_priority(self, a ? 3 : 2); }
 - (void)updateConstraintsIfNeeded { [self performSelector:@selector(updateConstraints)]; }
 - (void)_ip_addStackConstraints {}
 @end
@@ -235,8 +235,8 @@ void IPRawGap(id a, NSInteger x, id b, NSInteger y, id c_, NSInteger z, id d, NS
 }
 static void intrinsic(int s, int which, double size, UIView *v) {
     if (size < 0) return;
-    struct IPConstraint *c = new_constraint(-1, -size, _ipasim_priority(v, which)); term(c, s, 2 + which, 1); drop_if_constant(c);
-    c = new_constraint(1, -size, _ipasim_priority(v, 2 + which)); term(c, s, 2 + which, 1); drop_if_constant(c);
+    struct IPConstraint *c = new_constraint(-1, -size, _ipain_priority(v, which)); term(c, s, 2 + which, 1); drop_if_constant(c);
+    c = new_constraint(1, -size, _ipain_priority(v, 2 + which)); term(c, s, 2 + which, 1); drop_if_constant(c);
 }
 static void weak_value(int s, int which, double value, double priority) { struct IPConstraint *c = new_constraint(0, -value, priority); term(c, s, which, 1); if (slots[s].parent >= 0 && which < 2) term(c, slots[s].parent, which, -1); drop_if_constant(c); }
 
@@ -290,7 +290,7 @@ static BOOL solve_once(UIView *root, CGSize *fitting, BOOL apply) {
     }
     for (NSLayoutConstraint *c in stale) c.active = NO;
     double *values = calloc(var_count + 1, sizeof *values);
-    int broken = _ipasim_solve(list, list_count, values, var_count);
+    int broken = _ipain_solve(list, list_count, values, var_count);
     static BOOL warned; if (broken && !warned) { warned = YES; NSLog(@"Auto Layout: had to ignore %d contradicting constraint(s) in %@", broken, [root class]); }
     if (fitting) *fitting = CGSizeMake(value_of(0, 2, values), value_of(0, 3, values));
     BOOL again = NO;
@@ -323,11 +323,11 @@ static BOOL solve_once(UIView *root, CGSize *fitting, BOOL apply) {
 - (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) _arranged = [NSMutableArray new]; return self; }
 - (instancetype)initWithArrangedSubviews:(NSArray *)views { if ((self = [self initWithFrame:CGRectMake(0, 0, 0, 0)])) for (UIView *v in views) [self addArrangedSubview:v]; return self; }
 - (NSArray *)arrangedSubviews { return [_arranged copy]; }
-- (void)insertArrangedSubview:(UIView *)v atIndex:(NSUInteger)i { [_arranged removeObject:v]; [_arranged insertObject:v atIndex:MIN(i, _arranged.count)]; v.translatesAutoresizingMaskIntoConstraints = NO; if (v.superview != self) [self addSubview:v]; _ipasim_set_needs_layout(); }
+- (void)insertArrangedSubview:(UIView *)v atIndex:(NSUInteger)i { [_arranged removeObject:v]; [_arranged insertObject:v atIndex:MIN(i, _arranged.count)]; v.translatesAutoresizingMaskIntoConstraints = NO; if (v.superview != self) [self addSubview:v]; _ipain_set_needs_layout(); }
 - (void)addArrangedSubview:(UIView *)v { [self insertArrangedSubview:v atIndex:_arranged.count]; }
-- (void)removeArrangedSubview:(UIView *)v { [_arranged removeObject:v]; _ipasim_set_needs_layout(); }
-- (void)setCustomSpacing:(CGFloat)s afterView:(UIView *)v { if (!_custom) _custom = [NSMutableDictionary new]; _custom[@((unsigned long)(__bridge void *)v)] = @(s); _ipasim_set_needs_layout(); }
-#define CHANGED(Type, name, Setter) - (void)Setter:(Type)v { name = v; _ipasim_set_needs_layout(); }
+- (void)removeArrangedSubview:(UIView *)v { [_arranged removeObject:v]; _ipain_set_needs_layout(); }
+- (void)setCustomSpacing:(CGFloat)s afterView:(UIView *)v { if (!_custom) _custom = [NSMutableDictionary new]; _custom[@((unsigned long)(__bridge void *)v)] = @(s); _ipain_set_needs_layout(); }
+#define CHANGED(Type, name, Setter) - (void)Setter:(Type)v { name = v; _ipain_set_needs_layout(); }
 CHANGED(NSInteger, _axis, setAxis) CHANGED(NSInteger, _alignment, setAlignment) CHANGED(NSInteger, _distribution, setDistribution) CHANGED(CGFloat, _spacing, setSpacing) CHANGED(BOOL, _layoutMarginsRelativeArrangement, setLayoutMarginsRelativeArrangement)
 - (void)_ip_addStackConstraints {
     BOOL v = _axis == 1; NSInteger start = v ? Top : Left, end = v ? Bottom : Right, size = v ? Height : Width, across_start = v ? Left : Top, across_end = v ? Right : Bottom, across_size = v ? Width : Height;

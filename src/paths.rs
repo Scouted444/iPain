@@ -96,7 +96,7 @@ pub const RESOURCES_ARE_EXTERNAL_FILES: bool = cfg!(not(target_os = "android"));
 pub const APPS_DIR: &str = "apps";
 
 /// Name of the file intended for the user's own options.
-pub const USER_OPTIONS_FILE: &str = "ipasim_options.txt";
+pub const USER_OPTIONS_FILE: &str = "iPain_options.txt";
 
 /// Names of files the user can put a wallpaper image (for the app picker) in.
 #[allow(unused)]
@@ -218,7 +218,7 @@ pub fn prepopulate_user_data_dir() {
 
     let user_options = base_path.join(USER_OPTIONS_FILE);
     if !user_options.is_file() {
-        let content = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/ipasim_options.txt"));
+        let content = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/iPain_options.txt"));
         create_file(&user_options, content);
     }
 

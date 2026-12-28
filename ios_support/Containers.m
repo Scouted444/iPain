@@ -159,7 +159,7 @@ NSString *const UIWindowSceneSessionRoleApplication = @"UIWindowSceneSessionRole
 - (instancetype)initWithName:(NSString *)n sessionRole:(NSString *)r { if ((self = [super init])) { _name = [n copy]; _role = [r copy]; } return self; } + (instancetype)configurationWithName:(NSString *)n sessionRole:(NSString *)r { return [[self alloc] initWithName:n sessionRole:r]; }
 @end
 @implementation UISceneSession
-- (UISceneConfiguration *)configuration { return _conf; } - (NSString *)role { return UIWindowSceneSessionRoleApplication; } - (NSString *)persistentIdentifier { return @"ipasim"; }
+- (UISceneConfiguration *)configuration { return _conf; } - (NSString *)role { return UIWindowSceneSessionRoleApplication; } - (NSString *)persistentIdentifier { return @"iPain"; }
 @end
 @interface UISceneConnectionOptions : NSObject
 @end

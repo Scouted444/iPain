@@ -18,7 +18,7 @@ pub mod gl21compat {
 pub mod gles11 {
     include!(concat!(env!("OUT_DIR"), "/gles11.rs"));
 }
-/// Used by ipasim for Metal.
+/// Used by iPain for Metal.
 #[allow(warnings)]
 pub mod gl33core {
     include!(concat!(env!("OUT_DIR"), "/gl33core.rs"));

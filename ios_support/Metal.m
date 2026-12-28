@@ -8,7 +8,7 @@
 // encoders into a list of numbers. Its format is described in
 // src/metal/render.rs.
 #import "internal.h"
-#import "ipasim_metal.h"
+#import "ipain_metal.h"
 
 BOOL _ipm_available(void);
 void _ipm_delete(uint32_t object);
@@ -418,7 +418,7 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 
 @implementation IPDevice
 + (IPDevice *)shared { static IPDevice *device; static dispatch_once_t once; dispatch_once(&once, ^{ if (_ipm_available()) device = [self new]; }); return device; }
-- (NSString *)name { return @"ipasim GPU"; } - (uint64_t)registryID { return 1; } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { return YES; } - (uint64_t)recommendedMaxWorkingSetSize { return 1ull << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxBufferLength { return 1ul << 28; } - (NSUInteger)maxThreadgroupMemoryLength { return 16384; } - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(512, 512, 512); } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 0; } - (NSUInteger)maxArgumentBufferSamplerCount { return 16; } - (BOOL)areProgrammableSamplePositionsSupported { return NO; } - (BOOL)areRasterOrderGroupsSupported { return NO; } - (BOOL)supportsShaderBarycentricCoordinates { return NO; } - (BOOL)supportsRaytracing { return NO; } - (BOOL)supportsDynamicLibraries { return NO; } - (BOOL)supportsFunctionPointers { return NO; } - (BOOL)supportsQueryTextureLOD { return NO; } - (BOOL)supports32BitFloatFiltering { return YES; } - (BOOL)supports32BitMSAA { return YES; } - (BOOL)supportsPullModelInterpolation { return NO; } - (BOOL)supportsBCTextureCompression { return YES; } - (NSArray *)counterSets { return nil; }
+- (NSString *)name { return @"iPain GPU"; } - (uint64_t)registryID { return 1; } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { return YES; } - (uint64_t)recommendedMaxWorkingSetSize { return 1ull << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxBufferLength { return 1ul << 28; } - (NSUInteger)maxThreadgroupMemoryLength { return 16384; } - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(512, 512, 512); } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 0; } - (NSUInteger)maxArgumentBufferSamplerCount { return 16; } - (BOOL)areProgrammableSamplePositionsSupported { return NO; } - (BOOL)areRasterOrderGroupsSupported { return NO; } - (BOOL)supportsShaderBarycentricCoordinates { return NO; } - (BOOL)supportsRaytracing { return NO; } - (BOOL)supportsDynamicLibraries { return NO; } - (BOOL)supportsFunctionPointers { return NO; } - (BOOL)supportsQueryTextureLOD { return NO; } - (BOOL)supports32BitFloatFiltering { return YES; } - (BOOL)supports32BitMSAA { return YES; } - (BOOL)supportsPullModelInterpolation { return NO; } - (BOOL)supportsBCTextureCompression { return YES; } - (NSArray *)counterSets { return nil; }
 // What an iPhone 5s to 6s can do. Apps then avoid things that aren't supported here.
 - (BOOL)supportsFeatureSet:(NSUInteger)s { return s <= 1 || s == 2 || s == 3; } - (BOOL)supportsFamily:(NSInteger)f { return f == 1001 || f == 3001; } - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 2 || c == 4; } - (BOOL)supportsVertexAmplificationCount:(NSUInteger)c { return c == 1; } - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)c { return NO; }
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (void)getDefaultSamplePositions:(void *)p count:(NSUInteger)c {}
@@ -466,7 +466,7 @@ size_t dispatch_data_get_size(id data); id dispatch_data_create_map(id data, con
 	const void *bytes = NULL; size_t size = 0; id map = dispatch_data_create_map(d, &bytes, &size);
 	id res = [self library:bytes length:size error:e]; map = nil; return res;
 }
-- (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e { _ipm_missing("shaders that the app compiles while it's running"); if (e) *e = IPMetalError(@"MTLLibraryErrorDomain", "ipasim doesn't have a Metal compiler"); return nil; }
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e { _ipm_missing("shaders that the app compiles while it's running"); if (e) *e = IPMetalError(@"MTLLibraryErrorDomain", "iPain doesn't have a Metal compiler"); return nil; }
 - (void)newLibraryWithSource:(NSString *)s options:(id)o completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id l = [self newLibraryWithSource:s options:o error:&e]; b(l, e); }
 
 // Pipelines
@@ -498,7 +498,7 @@ size_t dispatch_data_get_size(id data); id dispatch_data_create_map(id data, con
 - (id)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { if (r) *r = nil; return [self newRenderPipelineStateWithDescriptor:d error:e]; }
 - (void)newRenderPipelineStateWithDescriptor:(id)d completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; b(p, e); }
 - (void)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))b { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; b(p, nil, e); }
-- (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e { _ipm_missing("compute shaders"); if (e) *e = IPMetalError(@"MTLComputePipelineErrorDomain", "ipasim doesn't support compute shaders yet"); return nil; }
+- (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e { _ipm_missing("compute shaders"); if (e) *e = IPMetalError(@"MTLComputePipelineErrorDomain", "iPain doesn't support compute shaders yet"); return nil; }
 - (id)newComputePipelineStateWithFunction:(id)f options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { return [self newComputePipelineStateWithFunction:f error:e]; } - (id)newComputePipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { return [self newComputePipelineStateWithFunction:nil error:e]; }
 - (void)newComputePipelineStateWithFunction:(id)f completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; [self newComputePipelineStateWithFunction:f error:&e]; b(nil, e); }
 @end

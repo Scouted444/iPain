@@ -461,12 +461,12 @@ fn animate(
     }
     // If nothing ended up being animated, UIKit doesn't wait.
     let delay = if count == 0 { 0.0 } else { duration + delay };
-    let helper: id = msg_class![env; _ipasim_AnimationCompletion new];
+    let helper: id = msg_class![env; _ipain_AnimationCompletion new];
     let block = _Block_copy(env, completion);
     env.objc
         .borrow_mut::<AnimationCompletionHostObject>(helper)
         .block = block;
-    let sel = env.objc.lookup_selector("_ipasim_finish").unwrap();
+    let sel = env.objc.lookup_selector("_ipain_finish").unwrap();
     () = msg![env; helper performSelector:sel withObject:nil afterDelay:delay];
     release(env, helper);
 }
@@ -487,13 +487,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
 
-@implementation _ipasim_AnimationCompletion: NSObject
+@implementation _ipain_AnimationCompletion: NSObject
 
 + (id)alloc {
     let host_object = Box::new(AnimationCompletionHostObject { block: nil });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
-- (())_ipasim_finish {
+- (())_ipain_finish {
     let block = env.objc.borrow::<AnimationCompletionHostObject>(this).block;
     () = invoke_fn(env, block).call_from_host(env, (block, true));
 }
@@ -537,7 +537,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     let string = env.objc.borrow::<AttributedStringHostObject>(this).string;
     msg![env; string length]
 }
-- (id)_ipasim_attributes {
+- (id)_ipain_attributes {
     env.objc.borrow::<AttributedStringHostObject>(this).attributes
 }
 
@@ -763,7 +763,7 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
 }
 - (())setMinimumScaleFactor:(CGFloat)_factor {}
 - (())setAttributedText:(id)text {
-    let attributes: id = msg![env; text _ipasim_attributes];
+    let attributes: id = msg![env; text _ipain_attributes];
     if attributes != nil {
         let key = ns_string::get_static_str(env, "NSFont");
         let font: id = msg![env; attributes objectForKey:key];

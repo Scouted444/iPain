@@ -5,10 +5,10 @@
  */
 //! Support for apps built for iOS 4 and later.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! touchHLE itself targets iPhone OS 2 and 3. Everything that newer apps expect
-//! on top of that lives in here, as far as possible, so that ipasim can keep up
+//! on top of that lives in here, as far as possible, so that iPain can keep up
 //! with touchHLE without painful merges:
 //!
 //! - [EXTENSIONS] adds methods to classes that touchHLE already implements. It
@@ -34,7 +34,7 @@ pub const EXTENSIONS: &[ClassExports] = &[foundation::EXTENSIONS, path::EXTENSIO
 
 pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
     // Not a real library, but the linker searches all of them anyway.
-    path: "/.ipasim/Modern.dylib",
+    path: "/.iPain/Modern.dylib",
     aliases: &[],
     class_exports: &[foundation::CLASSES, path::CLASSES, view::CLASSES],
     constant_exports: &[support::CONSTANTS],

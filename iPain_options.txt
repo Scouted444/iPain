@@ -7,9 +7,9 @@
 # Each line in this file specifies options for an app; there should only be one
 # line per app. A line should consist of the identifier for an app, followed by
 # a colon (:), followed by the options to apply. To find out an app's
-# identifier, you can run it in ipasim and look at the “App bundle info”
+# identifier, you can run it in iPain and look at the “App bundle info”
 # output. To get a list of possible options, see OPTIONS_HELP.txt or run
-# ipasim with the --help flag.
+# iPain with the --help flag.
 #
 # Text on a line following a hash sign (#) is treated as a comment and ignored.
 # Empty lines are also ignored.

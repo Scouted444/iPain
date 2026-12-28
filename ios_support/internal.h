@@ -6,16 +6,16 @@
 // Things shared between the files of the support library, and the functions the
 // emulator provides for it (see src/modern/support.rs).
 #pragma once
-#import "ipasim.h"
+#import "ipain.h"
 
 struct IPTerm { int32_t var; int32_t _pad; double coef; };
 struct IPConstraint { struct IPTerm terms[6]; int32_t count; int32_t relation; double constant, priority; };
 /// Solve a system of linear constraints. Returns the number of required ones
 /// that had to be ignored because they contradict others.
-int _ipasim_solve(const struct IPConstraint *constraints, int count, double *values, int value_count);
-void _ipasim_set_needs_layout(void);
-float _ipasim_priority(UIView *view, int which);
-void _ipasim_set_priority(UIView *view, int which, float priority);
+int _ipain_solve(const struct IPConstraint *constraints, int count, double *values, int value_count);
+void _ipain_set_needs_layout(void);
+float _ipain_priority(UIView *view, int which);
+void _ipain_set_priority(UIView *view, int which, float priority);
 
 @interface UIView (IPInternal)
 - (instancetype)initWithCoder:(id)c;

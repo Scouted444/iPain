@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-//! The window that opens when ipasim is started without an app: a library of
+//! The window that opens when iPain is started without an app: a library of
 //! apps that can be added, started and removed.
 //!
 //! Every app runs in its own process. That way, one that crashes can't take
@@ -262,7 +262,7 @@ impl Library {
                 self.message = Some(format!("{name} has stopped unexpectedly."));
                 last_run
                     .crash
-                    .get_or_insert("ipasim itself has crashed.".to_string());
+                    .get_or_insert("iPain itself has crashed.".to_string());
                 self.selected = Some(path.clone());
             }
             if self.selected.as_ref() == Some(&path) {
@@ -357,7 +357,7 @@ impl Library {
             &buttons,
             "Remove app",
             &format!(
-                "Remove {} from ipasim? The file you added it from stays where it is, and so do \
+                "Remove {} from iPain? The file you added it from stays where it is, and so do \
                  saved games.",
                 app.name
             ),
@@ -638,7 +638,7 @@ impl Library {
                 sections.push((format!("Last time, it stopped because of this:\n{crash}"), TEXT));
             }
             if !last_run.missing.is_empty() {
-                let mut text = "It wanted things that ipasim doesn't have yet:".to_string();
+                let mut text = "It wanted things that iPain doesn't have yet:".to_string();
                 for missing in last_run.missing.iter().take(6) {
                     text.push_str("\n– ");
                     text.push_str(missing);
@@ -727,14 +727,14 @@ pub fn run() -> Result<(), String> {
             .map_or(1.0, |(_, horizontal, _)| (horizontal / 96.0 * 4.0).round() / 4.0)
             .clamp(1.0, 4.0)
     } else {
-        std::env::var("IPASIM_SCALE")
+        std::env::var("IPAIN_SCALE")
             .ok()
             .and_then(|scale| scale.parse().ok())
             .unwrap_or(1.0)
     };
     let pixels = |size: f32| (size * scale) as u32;
     let mut window = video
-        .window("ipasim", pixels(880.0), pixels(580.0))
+        .window("iPain", pixels(880.0), pixels(580.0))
         .position_centered()
         .resizable()
         .build()

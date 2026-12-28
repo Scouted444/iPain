@@ -14,7 +14,7 @@ build() { # source, name, scene delegate
 	python3 - "$APP/Info.plist" "$2" "$3" <<-'P'
 	import plistlib, sys
 	path, name, scene = sys.argv[1:]
-	info = dict(CFBundleExecutable=name, CFBundleIdentifier="ipasim.demo." + name, CFBundleName=name, CFBundleDisplayName=name, CFBundleVersion="1", CFBundleShortVersionString="1.0", MinimumOSVersion="14.0", UIDeviceFamily=[1], UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait"], LSRequiresIPhoneOS=True, UIRequiredDeviceCapabilities=["arm64"], CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}})
+	info = dict(CFBundleExecutable=name, CFBundleIdentifier="ipain.demo." + name, CFBundleName=name, CFBundleDisplayName=name, CFBundleVersion="1", CFBundleShortVersionString="1.0", MinimumOSVersion="14.0", UIDeviceFamily=[1], UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait"], LSRequiresIPhoneOS=True, UIRequiredDeviceCapabilities=["arm64"], CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}})
 	if scene: info["UIApplicationSceneManifest"] = {"UIApplicationSupportsMultipleScenes": False, "UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{"UISceneConfigurationName": "Default", "UISceneDelegateClassName": scene}]}}
 	plistlib.dump(info, open(path, "wb"))
 	P

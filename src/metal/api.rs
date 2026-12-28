@@ -5,7 +5,7 @@
  */
 //! Functions that the Objective-C side of Metal calls.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! All objects are represented by a number. 0 always means that creating
 //! something failed, or that there is nothing.

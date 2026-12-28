@@ -5,7 +5,7 @@
  */
 //! Metal, Apple's graphics API.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! This is split into several layers:
 //! - The classes and protocols that apps see are written in Objective-C, see

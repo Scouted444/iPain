@@ -19,7 +19,7 @@ use cassowary::{AddConstraintError, Constraint, Expression, RelationalOperator, 
 use cassowary::Variable;
 
 /// Compiled from the source code in the `ios_support` directory.
-pub const LIBRARY: &[u8] = include_bytes!("../../ios_support/libipasim.dylib");
+pub const LIBRARY: &[u8] = include_bytes!("../../ios_support/libipain.dylib");
 
 /// Get a class from the support library, if that's loaded.
 fn support_class(env: &mut Environment, name: &str) -> Option<Class> {
@@ -120,7 +120,7 @@ struct IPConstraint {
 }
 unsafe impl SafeRead for IPConstraint {}
 
-fn _ipasim_solve(
+fn _ipain_solve(
     env: &mut Environment,
     constraints: ConstPtr<IPConstraint>,
     count: i32,
@@ -181,13 +181,13 @@ fn _ipasim_solve(
     ignored
 }
 
-fn _ipasim_set_needs_layout(env: &mut Environment) {
+fn _ipain_set_needs_layout(env: &mut Environment) {
     super::view::set_layout_dirty(env);
 }
-fn _ipasim_priority(env: &mut Environment, view: id, which: i32) -> f32 {
+fn _ipain_priority(env: &mut Environment, view: id, which: i32) -> f32 {
     super::view::layout_priorities(env, view)[which as usize]
 }
-fn _ipasim_set_priority(env: &mut Environment, view: id, which: i32, priority: f32) {
+fn _ipain_set_priority(env: &mut Environment, view: id, which: i32, priority: f32) {
     super::view::layout_priorities(env, view)[which as usize] = priority;
     super::view::set_layout_dirty(env);
 }
@@ -259,10 +259,10 @@ pub const CONSTANTS: ConstantExports = &[
 ];
 
 pub const FUNCTIONS: FunctionExports = &[
-    export_c_func!(_ipasim_solve(_, _, _, _)),
-    export_c_func!(_ipasim_set_needs_layout()),
-    export_c_func!(_ipasim_priority(_, _)),
-    export_c_func!(_ipasim_set_priority(_, _, _)),
+    export_c_func!(_ipain_solve(_, _, _, _)),
+    export_c_func!(_ipain_set_needs_layout()),
+    export_c_func!(_ipain_priority(_, _)),
+    export_c_func!(_ipain_set_priority(_, _, _)),
     export_c_func!(_availability_version_check(_, _)),
     export_c_func!(__isPlatformVersionAtLeast(_, _, _, _)),
     export_c_func!(__isOSVersionAtLeast(_, _, _)),

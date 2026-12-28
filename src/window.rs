@@ -187,7 +187,7 @@ pub enum GLVersion {
     GLES11,
     /// OpenGL 2.1 compatibility profile
     GL21Compat,
-    /// OpenGL 3.3 core profile. Used by ipasim for Metal.
+    /// OpenGL 3.3 core profile. Used by iPain for Metal.
     GL33Core,
 }
 
@@ -1524,7 +1524,7 @@ pub fn show_error_messagebox(window: Option<&Window>, error_message: &str) {
     let Ok(clicked_button) = messagebox::show_message_box(
         messagebox::MessageBoxFlag::ERROR,
         &mbox,
-        "ipasim",
+        "iPain",
         &format!("The app has stopped: {error_message}"),
         window.map(|win| &win.window),
         None,

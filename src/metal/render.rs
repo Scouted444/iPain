@@ -5,7 +5,7 @@
  */
 //! Metal implemented with OpenGL 3.3.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! The support library writes commands into a list of 32-bit numbers, which
 //! gets executed when the app commits a command buffer. See [command] for what

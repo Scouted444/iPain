@@ -5,7 +5,7 @@
  */
 //! Reader for LLVM bitcode, which is what compiled Metal shaders consist of.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! This only keeps what [super::translate] needs. It supports everything from
 //! the first iOS versions with Metal up to current ones.

@@ -5,7 +5,7 @@
  */
 //! Loader for 64-bit (arm64) Mach-O executables and dynamic libraries.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! This is separate from [crate::mach_o] because almost nothing is the same:
 //! there are no symbol stubs to patch, and both rebasing (which we always need,

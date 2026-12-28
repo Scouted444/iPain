@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 // Demo for UIKit as it is since iOS 13
-#import "ipasim.h"
+#import "ipain.h"
 @interface Store : NSObject @property(nonatomic, strong) NSMutableArray<NSMutableDictionary*> *items; + (Store*)shared; @end
 @implementation Store
 + (Store*)shared { static Store *s; static dispatch_once_t once; dispatch_once(&once, ^{ s = [Store new]; }); return s; }

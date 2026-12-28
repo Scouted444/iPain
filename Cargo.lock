@@ -486,7 +486,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ipasim"
+name = "ipain"
 version = "2.0.0"
 dependencies = [
  "cargo-license",

@@ -52,7 +52,7 @@ fn main() {
     .write_bindings(GlobalGenerator, &mut file)
     .unwrap();
 
-    // Used by ipasim for Metal.
+    // Used by iPain for Metal.
     let mut file = File::create(out_dir.join("gl33core.rs")).unwrap();
     Registry::new(
         Api::Gl,

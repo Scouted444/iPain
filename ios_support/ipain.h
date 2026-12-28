@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-// Declarations for the parts of iOS that ipasim's support library and its test
+// Declarations for the parts of iOS that iPain's support library and its test
 // apps use. Written from scratch, so that neither needs Apple's SDK.
 #pragma once
 

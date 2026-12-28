@@ -5,7 +5,7 @@
  */
 //! Support for 64-bit (arm64) apps.
 //!
-//! Part of ipasim, not of upstream touchHLE.
+//! Part of iPain, not of upstream touchHLE.
 //!
 //! All the host code (frameworks etc.) was written with 32-bit apps in mind.
 //! Rather than having two copies of everything, the differences are hidden at
@@ -162,75 +162,75 @@ impl crate::abi::GuestRet for LongValue {
 pub fn layout_of<T>() -> Layout {
     let name = std::any::type_name::<T>();
     let bytes = name.as_bytes();
-    const PTR: &[u8] = b"ipasim::mem::Ptr<";
+    const PTR: &[u8] = b"ipain::mem::Ptr<";
     if bytes.len() > PTR.len() && bytes[..PTR.len()] == *PTR {
         return Layout::Unsigned(1);
     }
     match name {
-        "ipasim::abi::GuestFunction"
-        | "ipasim::objc::selectors::SEL"
-        | "ipasim::objc::methods::IMP"
-        | "ipasim::objc::objects::objc_object" => Layout::Unsigned(1),
-        "ipasim::abi64::LongFloat" => Layout::Floats(1),
-        "ipasim::abi64::LongUInt" => Layout::Unsigned(1),
-        "ipasim::abi64::LongInt" => Layout::Signed(1),
-        "ipasim::objc::messages::objc_super" | "ipasim::frameworks::foundation::NSRange" => {
+        "ipain::abi::GuestFunction"
+        | "ipain::objc::selectors::SEL"
+        | "ipain::objc::methods::IMP"
+        | "ipain::objc::objects::objc_object" => Layout::Unsigned(1),
+        "ipain::abi64::LongFloat" => Layout::Floats(1),
+        "ipain::abi64::LongUInt" => Layout::Unsigned(1),
+        "ipain::abi64::LongInt" => Layout::Signed(1),
+        "ipain::objc::messages::objc_super" | "ipain::frameworks::foundation::NSRange" => {
             Layout::Unsigned(2)
         }
-        "ipasim::objc::blocks::BlockDescriptor" => Layout::Unsigned(4),
-        "ipasim::objc::blocks::BlockLayout" => Layout::Mixed(b"pwwpp"),
-        "ipasim::objc::blocks::BlockByref" => Layout::Mixed(b"ppwwpp"),
-        "ipasim::objc::classes::class_t" => Layout::Unsigned(5),
-        "ipasim::objc::classes::class_rw_t" => Layout::Mixed(b"www_ppppppp"),
-        "ipasim::objc::classes::category_t" => Layout::Unsigned(6),
-        "ipasim::objc::methods::method_t" => Layout::Unsigned(3),
-        "ipasim::objc::properties::ivar_t" => Layout::Mixed(b"pppww"),
-        "ipasim::frameworks::foundation::ns_string::cfstringStruct" => Layout::Mixed(b"pw_pp"),
-        "ipasim::libc::ctype::RuneLocale" => Layout::Mixed(&RUNE_LOCALE),
-        "ipasim::libc::glob::glob_t" => Layout::Mixed(b"pw_pw_ppppppp"),
-        "ipasim::libc::netdb::addrinfo" => Layout::Mixed(b"wwwww_ppp"),
-        "ipasim::libc::time::tm" => Layout::Mixed(b"wwwwwwwww_sp"),
-        "ipasim::libc::sys::uio::iovec"
-        | "ipasim::frameworks::audio_toolbox::audio_components::AURenderCallbackStruct" => {
+        "ipain::objc::blocks::BlockDescriptor" => Layout::Unsigned(4),
+        "ipain::objc::blocks::BlockLayout" => Layout::Mixed(b"pwwpp"),
+        "ipain::objc::blocks::BlockByref" => Layout::Mixed(b"ppwwpp"),
+        "ipain::objc::classes::class_t" => Layout::Unsigned(5),
+        "ipain::objc::classes::class_rw_t" => Layout::Mixed(b"www_ppppppp"),
+        "ipain::objc::classes::category_t" => Layout::Unsigned(6),
+        "ipain::objc::methods::method_t" => Layout::Unsigned(3),
+        "ipain::objc::properties::ivar_t" => Layout::Mixed(b"pppww"),
+        "ipain::frameworks::foundation::ns_string::cfstringStruct" => Layout::Mixed(b"pw_pp"),
+        "ipain::libc::ctype::RuneLocale" => Layout::Mixed(&RUNE_LOCALE),
+        "ipain::libc::glob::glob_t" => Layout::Mixed(b"pw_pw_ppppppp"),
+        "ipain::libc::netdb::addrinfo" => Layout::Mixed(b"wwwww_ppp"),
+        "ipain::libc::time::tm" => Layout::Mixed(b"wwwwwwwww_sp"),
+        "ipain::libc::sys::uio::iovec"
+        | "ipain::frameworks::audio_toolbox::audio_components::AURenderCallbackStruct" => {
             Layout::Unsigned(2)
         }
-        "ipasim::libc::posix_io::stat::stat" => {
+        "ipain::libc::posix_io::stat::stat" => {
             Layout::Mixed(b"wwwwwww_sssssssswwwwwwwwwwww")
         }
-        "ipasim::libc::posix_io::statvfs::statvfs" => Layout::Mixed(b"ppwwwwwwppp"),
-        "ipasim::libc::malloc::malloc_zone_t" => Layout::Mixed(b"pppppppppppppw_p"),
-        "ipasim::frameworks::core_graphics::cg_data_provider::CGDataProviderSequentialCallbacks" => {
+        "ipain::libc::posix_io::statvfs::statvfs" => Layout::Mixed(b"ppwwwwwwppp"),
+        "ipain::libc::malloc::malloc_zone_t" => Layout::Mixed(b"pppppppppppppw_p"),
+        "ipain::frameworks::core_graphics::cg_data_provider::CGDataProviderSequentialCallbacks" => {
             Layout::Mixed(b"w_pppp")
         }
-        "ipasim::frameworks::core_foundation::cf_run_loop_timer::CFRunLoopTimerContext" => {
+        "ipain::frameworks::core_foundation::cf_run_loop_timer::CFRunLoopTimerContext" => {
             Layout::Mixed(b"spppp")
         }
-        "ipasim::frameworks::foundation::ns_dictionary::CFDictionaryKeyCallBacks" => {
+        "ipain::frameworks::foundation::ns_dictionary::CFDictionaryKeyCallBacks" => {
             Layout::Mixed(b"sppppp")
         }
-        "ipasim::frameworks::foundation::ns_dictionary::CFDictionaryValueCallBacks" => {
+        "ipain::frameworks::foundation::ns_dictionary::CFDictionaryValueCallBacks" => {
             Layout::Mixed(b"spppp")
         }
-        "ipasim::frameworks::audio_toolbox::audio_queue::AudioQueueBuffer" => {
+        "ipain::frameworks::audio_toolbox::audio_queue::AudioQueueBuffer" => {
             Layout::Mixed(b"w_pw_pw_pw_")
         }
-        "ipasim::frameworks::audio_toolbox::audio_unit::AudioBufferList<1>" => {
+        "ipain::frameworks::audio_toolbox::audio_unit::AudioBufferList<1>" => {
             Layout::Mixed(b"w_wwp")
         }
-        "ipasim::frameworks::audio_toolbox::audio_unit::AudioBufferList<2>" => {
+        "ipain::frameworks::audio_toolbox::audio_unit::AudioBufferList<2>" => {
             Layout::Mixed(b"w_wwpwwp")
         }
-        "ipasim::frameworks::foundation::ns_enumerator::NSFastEnumerationState" => {
+        "ipain::frameworks::foundation::ns_enumerator::NSFastEnumerationState" => {
             Layout::Unsigned(8)
         }
-        "ipasim::frameworks::core_foundation::CFRange"
-        | "ipasim::libc::time::timeval"
-        | "ipasim::libc::time::timespec" => Layout::Signed(2),
-        "ipasim::frameworks::core_graphics::cg_geometry::CGPoint"
-        | "ipasim::frameworks::core_graphics::cg_geometry::CGSize" => Layout::Floats(2),
-        "ipasim::frameworks::core_graphics::cg_geometry::CGRect"
-        | "ipasim::frameworks::uikit::ui_geometry::UIEdgeInsets" => Layout::Floats(4),
-        "ipasim::frameworks::core_graphics::cg_affine_transform::CGAffineTransform" => {
+        "ipain::frameworks::core_foundation::CFRange"
+        | "ipain::libc::time::timeval"
+        | "ipain::libc::time::timespec" => Layout::Signed(2),
+        "ipain::frameworks::core_graphics::cg_geometry::CGPoint"
+        | "ipain::frameworks::core_graphics::cg_geometry::CGSize" => Layout::Floats(2),
+        "ipain::frameworks::core_graphics::cg_geometry::CGRect"
+        | "ipain::frameworks::uikit::ui_geometry::UIEdgeInsets" => Layout::Floats(4),
+        "ipain::frameworks::core_graphics::cg_affine_transform::CGAffineTransform" => {
             Layout::Floats(6)
         }
         _ => Layout::Same,

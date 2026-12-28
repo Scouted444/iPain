@@ -5,7 +5,7 @@
  */
 // MetalKit
 #import "internal.h"
-#import "ipasim_metal.h"
+#import "ipain_metal.h"
 
 @interface MTKView (IPInternal)
 - (void)_ip_tick;

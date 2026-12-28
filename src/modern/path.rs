@@ -915,7 +915,7 @@ fn path_of_mut(env: &mut Environment, path: CGPathRef) -> &mut Path {
     &mut env.objc.borrow_mut::<CGPathHostObject>(path).path
 }
 fn new_path(env: &mut Environment, path: Path) -> CGPathRef {
-    let class = env.objc.get_known_class("_ipasim_CGPath", &mut env.mem);
+    let class = env.objc.get_known_class("_ipain_CGPath", &mut env.mem);
     env.objc
         .alloc_object(class, Box::new(CGPathHostObject { path }), &mut env.mem)
 }
@@ -1157,7 +1157,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
 
-@implementation _ipasim_CGPath: NSObject
+@implementation _ipain_CGPath: NSObject
 @end
 
 @implementation UIBezierPath: NSObject
