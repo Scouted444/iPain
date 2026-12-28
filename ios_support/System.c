@@ -254,3 +254,22 @@ EXPORT const void *NXGetLocalArchInfo(void) { static const struct { const char *
 FAILS(dup2, int a, int b) FAILS(tcgetattr, int f, void *t) FAILS(tcsetattr, int f, int a, void *t) QUIET(tcflush, 0, int f, int a) QUIET(utimes, 0, const char *p, void *t) QUIET(setxattr, 0, const char *p, const char *n, void *v, size_t s, uint32_t o, int f) QUIET(removexattr, 0, const char *p, const char *n, int f) QUIET(__darwin_check_fd_set_overflow, 1, int n, const void *s, int u)
 EXPORT int poll(struct { int fd; short events, revents; } *f, unsigned n, int timeout) { int ready = 0; for (unsigned i = 0; i < n; i++) { f[i].revents = f[i].fd < 0 ? 0 : f[i].events & 5; ready += f[i].revents != 0; } if (!ready && timeout) usleep(timeout < 0 || timeout > 10 ? 10000 : timeout * 1000); return ready; }
 EXPORT int pthread_cond_timedwait_relative_np(void *c, void *m, const timespec *t) { extern int pthread_cond_timedwait(void *, void *, const timespec *); timeval v; gettimeofday(&v, 0); timespec e = {v.tv_sec + t->tv_sec, v.tv_usec * 1000l + t->tv_nsec}; if (e.tv_nsec >= 1000000000) { e.tv_sec++; e.tv_nsec -= 1000000000; } return pthread_cond_timedwait(c, m, &e); }
+
+// === Read-write locks ===
+// The first 8 bytes are a signature. After that, there's the number of readers,
+// or -1 if there's a writer. Waiting is rare, so they all share one condition.
+struct rwlock { long signature; int state; };
+static struct { long signature; char rest[56]; } rwMutex = {0x32AAABA7};
+static struct { long signature; char rest[40]; } rwCondition = {0x3CB0B1BB};
+int pthread_mutex_lock(void *); int pthread_mutex_unlock(void *); int pthread_cond_wait(void *, void *); int pthread_cond_broadcast(void *);
+static int rwTake(struct rwlock *l, int write, int wait) {
+	int res = 0; pthread_mutex_lock(&rwMutex);
+	while (write ? l->state != 0 : l->state < 0) { if (!wait) { res = 16; break; } pthread_cond_wait(&rwCondition, &rwMutex); }
+	if (!res) l->state += write ? -1 : 1;
+	pthread_mutex_unlock(&rwMutex); return res;
+}
+EXPORT int pthread_rwlock_init(struct rwlock *l, const void *a) { l->signature = 0x2DA8B3B4; l->state = 0; return 0; } EXPORT int pthread_rwlock_destroy(struct rwlock *l) { return 0; }
+EXPORT int pthread_rwlock_rdlock(struct rwlock *l) { return rwTake(l, 0, 1); } EXPORT int pthread_rwlock_tryrdlock(struct rwlock *l) { return rwTake(l, 0, 0); }
+EXPORT int pthread_rwlock_wrlock(struct rwlock *l) { return rwTake(l, 1, 1); } EXPORT int pthread_rwlock_trywrlock(struct rwlock *l) { return rwTake(l, 1, 0); }
+EXPORT int pthread_rwlock_unlock(struct rwlock *l) { pthread_mutex_lock(&rwMutex); l->state = l->state < 0 ? 0 : l->state - 1; if (!l->state) pthread_cond_broadcast(&rwCondition); pthread_mutex_unlock(&rwMutex); return 0; }
+EXPORT int pthread_rwlockattr_init(void *a) { return 0; } EXPORT int pthread_rwlockattr_destroy(void *a) { return 0; } EXPORT int pthread_rwlockattr_setpshared(void *a, int s) { return 0; }

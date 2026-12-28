@@ -102,6 +102,11 @@ struct SourceHostObject {
     interval: Option<Duration>,
     suspend_count: i32,
     cancelled: bool,
+    handle: GuestUSize,
+    mask: GuestUSize,
+    /// Whether values get added with `|` instead of `+`
+    is_or: bool,
+    data: u64,
 }
 impl HostObject for SourceHostObject {}
 
@@ -745,12 +750,12 @@ fn as_source(env: &mut Environment, object: id) -> Option<&mut SourceHostObject>
 
 fn dispatch_source_create(
     env: &mut Environment,
-    _type: ConstVoidPtr,
-    _handle: GuestUSize,
-    _mask: GuestUSize,
+    type_: ConstVoidPtr,
+    handle: GuestUSize,
+    mask: GuestUSize,
     queue: id,
 ) -> id {
-    // TODO: source types other than timers never fire
+    // TODO: source types other than timers and data never fire
     let queue = if queue == nil {
         dispatch_get_global_queue(env, 0, 0)
     } else {
@@ -768,6 +773,10 @@ fn dispatch_source_create(
             interval: None,
             suspend_count: 1,
             cancelled: false,
+            handle,
+            mask,
+            is_or: env.mem.read(type_.cast::<u32>()) == 2,
+            data: 0,
         }),
         &mut env.mem,
     )
@@ -822,6 +831,36 @@ fn dispatch_source_cancel(env: &mut Environment, source: id) {
 }
 fn dispatch_source_testcancel(env: &mut Environment, source: id) -> i32 {
     env.objc.borrow::<SourceHostObject>(source).cancelled.into()
+}
+
+fn dispatch_source_merge_data(env: &mut Environment, source: id, value: GuestUSize) {
+    let object = env.objc.borrow_mut::<SourceHostObject>(source);
+    if object.is_or {
+        object.data |= u64::from(value);
+    } else {
+        object.data += u64::from(value);
+    }
+    let (queue, handler) = (object.queue, object.event_handler);
+    if !object.cancelled && handler != nil {
+        let handler = _Block_copy(env, handler);
+        dispatch_work(env, queue, Work::Block(handler), None);
+    }
+}
+fn dispatch_source_get_data(env: &mut Environment, source: id) -> GuestUSize {
+    let object = env.objc.borrow_mut::<SourceHostObject>(source);
+    std::mem::take(&mut object.data) as u32
+}
+fn dispatch_source_get_handle(env: &mut Environment, source: id) -> GuestUSize {
+    env.objc.borrow::<SourceHostObject>(source).handle
+}
+fn dispatch_source_get_mask(env: &mut Environment, source: id) -> GuestUSize {
+    env.objc.borrow::<SourceHostObject>(source).mask
+}
+/// Queues are always active already.
+fn dispatch_activate(env: &mut Environment, object: id) {
+    if as_source(env, object).is_some_and(|source| source.suspend_count > 0) {
+        dispatch_resume(env, object);
+    }
 }
 
 // Undocumented benchmarking functions, returning the average time in ns.
@@ -901,6 +940,11 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(dispatch_source_set_cancel_handler(_, _)),
     export_c_func!(dispatch_source_cancel(_)),
     export_c_func!(dispatch_source_testcancel(_)),
+    export_c_func!(dispatch_source_merge_data(_, _)),
+    export_c_func!(dispatch_source_get_data(_)),
+    export_c_func!(dispatch_source_get_handle(_)),
+    export_c_func!(dispatch_source_get_mask(_)),
+    export_c_func!(dispatch_activate(_)),
     export_c_func!(dispatch_benchmark(_, _)),
     export_c_func!(dispatch_benchmark_f(_, _, _)),
 ];
