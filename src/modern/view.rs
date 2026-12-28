@@ -489,7 +489,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation _ipain_AnimationCompletion: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(AnimationCompletionHostObject { block: nil });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
@@ -508,7 +508,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 // TODO: only supports a single set of attributes for the whole string
 @implementation NSAttributedString: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::<AttributedStringHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }

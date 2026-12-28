@@ -12,7 +12,10 @@ use crate::mem::{ConstVoidPtr, MutPtr, MutVoidPtr, Ptr};
 use crate::{Environment, ThreadId};
 use std::collections::HashMap;
 
-const PTHREAD_KEYS_MAX: i32 = 512;
+const PTHREAD_KEYS_MAX: i32 = 1024;
+/// In 64-bit apps, smaller ones belong to the system, and system libraries use
+/// them without creating them.
+const FIRST_KEY_64: usize = 256;
 
 #[derive(Default)]
 pub struct State {
@@ -23,11 +26,25 @@ pub struct State {
 }
 impl State {
     fn get(env: &mut Environment) -> &mut Self {
-        &mut env.libc_state.pthread.key
+        let state = &mut env.libc_state.pthread.key;
+        if state.keys.is_empty() && crate::abi64::is_64bit() {
+            let nothing = GuestFunction::from_addr_with_thumb_bit(0);
+            state
+                .keys
+                .resize_with(FIRST_KEY_64, || Some((HashMap::new(), nothing)));
+        }
+        state
     }
 }
 
 type pthread_key_t = u32;
+
+fn write_key(env: &mut Environment, key_ptr: MutPtr<pthread_key_t>, key: pthread_key_t) {
+    env.mem.write(key_ptr, key);
+    if crate::abi64::is_64bit() {
+        env.mem.write(key_ptr + 1, 0);
+    }
+}
 
 fn pthread_key_create(
     env: &mut Environment,
@@ -38,7 +55,7 @@ fn pthread_key_create(
         if slot.is_none() {
             let key: pthread_key_t = (idx + 1).try_into().unwrap();
             *slot = Some((HashMap::new(), destructor));
-            env.mem.write(key_ptr, key);
+            write_key(env, key_ptr, key);
             return 0; // success, reused old slot
         }
     }
@@ -48,7 +65,7 @@ fn pthread_key_create(
         State::get(env)
             .keys
             .push(Some((HashMap::new(), destructor)));
-        env.mem.write(key_ptr, key);
+        write_key(env, key_ptr, key);
         return 0; // success, created new slot
     }
     EAGAIN // failure, no slots left
@@ -77,6 +94,17 @@ fn pthread_setspecific(env: &mut Environment, key: pthread_key_t, value: ConstVo
     }
 }
 
+/// Set the destructor of one of the system's keys.
+fn pthread_key_init_np(env: &mut Environment, key: i32, destructor: GuestFunction) -> i32 {
+    match State::get(env).keys.get_mut(key as usize - 1) {
+        Some(Some((_, old))) => {
+            *old = destructor;
+            0
+        }
+        _ => EINVAL,
+    }
+}
+
 fn pthread_key_delete(env: &mut Environment, key: pthread_key_t) -> i32 {
     // Use of invalid key is undefined, panicking is fine.
     let idx: usize = key.checked_sub(1).unwrap().try_into().unwrap();
@@ -94,4 +122,5 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(pthread_getspecific(_)),
     export_c_func!(pthread_setspecific(_, _)),
     export_c_func!(pthread_key_delete(_)),
+    export_c_func!(pthread_key_init_np(_, _)),
 ];

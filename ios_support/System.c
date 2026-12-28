@@ -146,7 +146,7 @@ QUIET(getuid, 501) QUIET(geteuid, 501) QUIET(getegid, 501) QUIET(getsid, 1, int 
 FAILS(fork) FAILS(execve, const char *p, void *a, void *e) FAILS(waitid, int a, int b, void *c, int d)
 EXPORT int getrlimit(int r, uint64_t *l) { l[0] = r == 8 ? 256 : r == 3 ? 1 << 20 : ~0ull >> 1; l[1] = l[0]; return 0; } QUIET(setrlimit, 0, int r, void *l)
 EXPORT int getrusage(int w, struct { timeval u, s; long rest[14]; } *r) { memset(r, 0, sizeof *r); uint64_t t = mach_absolute_time(); r->u.tv_sec = t / 1000000000; r->u.tv_usec = t % 1000000000 / 1000; return 0; }
-QUIET(sigaltstack, 0, void *a, void *b) QUIET(pthread_sigmask, 0, int h, void *a, void *b) QUIET(pthread_atfork, 0, void *a, void *b, void *c) QUIET(pthread_setcancelstate, 0, int a, int *b) QUIET(pthread_mutexattr_setprotocol, 0, void *a, int b) QUIET(pthread_setname_np, 0, const char *n) QUIET(pthread_key_init_np, 0, int k, void *f)
+QUIET(sigaltstack, 0, void *a, void *b) QUIET(pthread_sigmask, 0, int h, void *a, void *b) QUIET(pthread_atfork, 0, void *a, void *b, void *c) QUIET(pthread_setcancelstate, 0, int a, int *b) QUIET(pthread_mutexattr_setprotocol, 0, void *a, int b) QUIET(pthread_setname_np, 0, const char *n)
 EXPORT int pthread_threadid_np(void *t, uint64_t *id) { *id = pthread_mach_thread_np(t ? t : pthread_self()); return 0; }
 QUIET(sched_get_priority_max, 47, int p) QUIET(sched_get_priority_min, 15, int p) QUIET(qos_class_self, 0x15) QUIET(qos_class_main, 0x21)
 

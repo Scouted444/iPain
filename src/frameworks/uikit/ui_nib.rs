@@ -195,7 +195,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 // to connect outlets once all the objects are deserialized.
 @implementation UIRuntimeConnection: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::<UIRuntimeConnectionHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
@@ -257,7 +257,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 // }
 @implementation UIRuntimeEventConnection: UIRuntimeConnection
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::<UIRuntimeEventConnectionHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }

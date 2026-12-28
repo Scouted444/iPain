@@ -76,7 +76,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation EAGLContext: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(EAGLContextHostObject {
         gles_ctx: None,
         renderbuffer_drawable_bindings: Rc::new(RefCell::new(HashMap::new())),

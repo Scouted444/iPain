@@ -567,6 +567,29 @@ impl ObjC {
         self.link_class_inner(name, /* is_metaclass: */ false, mem, false)
     }
 
+    /// Allocate the part of a class that's visible to the app.
+    fn alloc_class(&self, isa: Class, object: &dyn AnyHostObject, mem: &mut Mem) -> Class {
+        if !is_64bit() {
+            return mem.alloc_and_write(objc_object { isa });
+        }
+        // Swift accesses classes directly, so they have to look like real ones.
+        const CLASS_SIZE: GuestUSize = 40;
+        const DATA_SIZE: GuestUSize = 80;
+        let class: Class = mem.calloc(CLASS_SIZE + DATA_SIZE).cast();
+        mem.write(class, objc_object { isa });
+        let words: MutPtr<u32> = class.cast();
+        let data = words + CLASS_SIZE / 4;
+        mem.write(words + 8, data.to_bits());
+        if let Some(object) = object.as_any().downcast_ref::<ClassHostObject>() {
+            mem.write(words + 2, object.superclass.to_bits());
+            mem.write(data + 1, object.instance_start);
+            mem.write(data + 2, object.instance_size);
+            let name = mem.alloc_and_write_cstr(object.name.as_bytes());
+            mem.write(data + 6, name.to_bits());
+        }
+        class
+    }
+
     fn link_class_inner(
         &mut self,
         name: &str,
@@ -642,20 +665,26 @@ impl ObjC {
         // (FIXME: this actually should apply to any class hiearchy root.)
         // This creates a chicken-and-egg problem so it has a special path.
         let metaclass = if name == "NSObject" {
-            let metaclass = mem.alloc_and_write(objc_object { isa: nil });
+            let metaclass = self.alloc_class(nil, &*metaclass_host_object, mem);
             mem.write(metaclass, objc_object { isa: metaclass });
             self.register_static_object(metaclass, metaclass_host_object);
             metaclass
         } else {
             let isa = self.link_class("NSObject", /* is_metaclass: */ true, mem);
-            self.alloc_static_object(isa, metaclass_host_object, mem)
+            let metaclass = self.alloc_class(isa, &*metaclass_host_object, mem);
+            self.register_static_object(metaclass, metaclass_host_object);
+            metaclass
         };
 
-        let class = self.alloc_static_object(metaclass, class_host_object, mem);
+        let class = self.alloc_class(metaclass, &*class_host_object, mem);
+        self.register_static_object(class, class_host_object);
 
         if name == "NSObject" {
             // NSObject's metaclass has its class as the superclass.
             self.borrow_mut::<ClassHostObject>(metaclass).superclass = class;
+            if is_64bit() {
+                mem.write(MutPtr::from_bits(metaclass.to_bits() + 8), class);
+            }
         }
 
         self.classes.insert(name.to_string(), class);

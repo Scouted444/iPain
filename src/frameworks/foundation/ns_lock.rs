@@ -44,7 +44,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSLock: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     log_dbg!("[NSLock alloc]");
     let mutex_id = env.mutex_state.init_mutex(PTHREAD_MUTEX_DEFAULT);
     let host_object = NSLockHostObject { mutex_id, name: nil };
@@ -97,7 +97,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSRecursiveLock: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     log_dbg!("[NSRecursiveLock alloc]");
     let mutex_id = env.mutex_state.init_mutex(PTHREAD_MUTEX_RECURSIVE);
     let host_object = NSLockHostObject { mutex_id, name: nil };
@@ -150,7 +150,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSConditionLock: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     log_dbg!("[NSConditionLock alloc]");
     let mutex = env.mem.alloc(stride_of::<pthread_mutex_t>()).cast();
     let cond = env.mem.alloc(stride_of::<pthread_cond_t>()).cast();

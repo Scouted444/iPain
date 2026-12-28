@@ -161,7 +161,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation UIButton: UIControl
 
-+ (id)allocWithZone:(NSZonePtr)_zone {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::<UIButtonHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
@@ -411,7 +411,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation UIButtonContent: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::<UIButtonContentHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }

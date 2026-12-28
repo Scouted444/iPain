@@ -21,6 +21,7 @@
 //! [crate::libc::dispatch].
 
 use crate::objc::{id, ClassExports, ClassTemplate};
+use crate::mem::{MutPtr, Ptr};
 use crate::Environment;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -47,6 +48,7 @@ pub struct State {
     pub(crate) view: view::State,
     support: support::State,
     pub(crate) metal: Option<crate::metal::api::State>,
+    enumeration_buffers: HashMap<id, (MutPtr<id>, Vec<id>)>,
 }
 
 /// Get all the extensions for the class with some name.
@@ -59,8 +61,37 @@ pub fn extensions_for(name: &str) -> impl Iterator<Item = &'static ClassTemplate
         .map(|(_, template)| template)
 }
 
+/// Put the items of a collection somewhere where they stay until the collection
+/// changes or is deallocated.
+pub fn enumeration_buffer(env: &mut Environment, collection: id, items: Vec<id>) -> MutPtr<id> {
+    let buffers = &mut env.framework_state.modern.enumeration_buffers;
+    if items.is_empty() {
+        return buffers.get(&collection).map_or(Ptr::null(), |&(buffer, _)| buffer);
+    }
+    let mut buffer = Ptr::null();
+    if let Some((old, old_items)) = buffers.remove(&collection) {
+        if old_items.len() == items.len() {
+            buffer = old;
+        } else {
+            env.mem.free(old.cast());
+        }
+    }
+    if buffer.is_null() {
+        buffer = env.mem.alloc(items.len() as u32 * crate::abi64::ptr_size()).cast();
+    }
+    for (i, &item) in items.iter().enumerate() {
+        env.mem.write(buffer + i as u32, item);
+    }
+    let buffers = &mut env.framework_state.modern.enumeration_buffers;
+    buffers.insert(collection, (buffer, items));
+    buffer
+}
+
 /// Called when an object's reference count hits zero, before `dealloc`.
 pub fn object_will_dealloc(env: &mut Environment, object: id) {
+    if let Some((buffer, _)) = env.framework_state.modern.enumeration_buffers.remove(&object) {
+        env.mem.free(buffer.cast());
+    }
     view::object_will_dealloc(env, object);
 }
 

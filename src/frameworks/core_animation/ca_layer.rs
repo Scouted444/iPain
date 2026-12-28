@@ -114,7 +114,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation CALayer: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(CALayerHostObject {
         delegate: nil,
         sublayers: Vec::new(),

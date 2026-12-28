@@ -945,7 +945,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation _touchHLE_UIView_AnimationDelegate: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(NSZonePtr)_zone {
     let host_object = Box::<UIViewAnimationDelegateHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }

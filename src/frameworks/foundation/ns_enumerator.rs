@@ -63,6 +63,38 @@ pub fn fast_enumeration_helper<F: FnMut(&mut Environment, u32) -> id>(
         state: start_index, ..
     } = env.mem.read(state);
 
+    if crate::abi64::is_64bit() {
+        // Swift expects the items to stay where they are, so the temporary
+        // memory that it provides can't be used.
+        let enumerator = env.objc.get_known_class("NSEnumerator", &mut env.mem);
+        let is_enumerator: bool = msg![env; this isKindOfClass:enumerator];
+        let mut items = Vec::new();
+        if is_enumerator || start_index == 0 {
+            loop {
+                let object = iter_fn(env, items.len() as u32);
+                if object == nil {
+                    break;
+                }
+                items.push(object);
+                if is_enumerator {
+                    break;
+                }
+            }
+        }
+        let count = items.len() as NSUInteger;
+        let items_ptr = crate::modern::enumeration_buffer(env, this, items);
+        env.mem.write(
+            state,
+            NSFastEnumerationState {
+                state: 1,
+                items_ptr,
+                mutations_ptr: this.cast(),
+                extra: Default::default(),
+            },
+        );
+        return count;
+    }
+
     let mut batch_count = 0;
     while batch_count < len {
         let object = iter_fn(env, start_index + batch_count);

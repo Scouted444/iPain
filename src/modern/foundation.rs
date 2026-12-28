@@ -514,7 +514,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation _ipain_BlockObserver: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     env.objc.alloc_object(this, Box::<BlockObserverHostObject>::default(), &mut env.mem)
 }
 - (())_ipain_handleNotification:(id)notification {
@@ -526,7 +526,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSSortDescriptor: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(SortDescriptorHostObject { key: nil, ascending: true });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
@@ -574,7 +574,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSBlockOperation: NSOperation
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(BlockOperationHostObject { block: nil });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
@@ -598,7 +598,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSOperationQueue: NSObject
 
-+ (id)alloc {
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(OperationQueueHostObject { queue: nil, group: nil });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
