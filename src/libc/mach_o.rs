@@ -15,7 +15,10 @@ fn _NSGetExecutablePath(env: &mut Environment, buf: MutPtr<u8>, buf_size: MutPtr
 
     let size = env.mem.read(buf_size);
     let len: GuestUSize = bin_path.len().try_into().unwrap();
-    assert!(len < size);
+    if len >= size {
+        env.mem.write(buf_size, len + 1);
+        return -1;
+    }
 
     env.mem
         .bytes_at_mut(buf, len)

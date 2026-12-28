@@ -65,6 +65,27 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 @implementation NSBundle: NSObject
 
++ (id)allocWithZone:(NSZonePtr)_zone {
+    let host_object = NSBundleHostObject {
+        bundle: None,
+        bundle_path: nil,
+        bundle_identifier: nil,
+        bundle_url: None,
+        info_dictionary: None,
+    };
+    env.objc.alloc_object(this, Box::new(host_object), &mut env.mem)
+}
+
++ (id)bundleWithPath:(id)path { // NSString*
+    let new: id = msg![env; this alloc];
+    let new: id = msg![env; new initWithPath:path];
+    autorelease(env, new)
+}
++ (id)bundleWithURL:(id)url { // NSURL*
+    let path: id = msg![env; url path];
+    msg![env; this bundleWithPath:path]
+}
+
 + (id)mainBundle {
     if let Some(bundle) = env.framework_state.foundation.ns_bundle.main_bundle {
         bundle
@@ -80,6 +101,27 @@ pub const CLASSES: ClassExports = objc_classes! {
     autorelease(env, preferredLocalizations)
 }
 
+- (id)initWithPath:(id)path { // NSString*
+    let file_manager: id = msg_class![env; NSFileManager defaultManager];
+    let exists: bool = path != nil && msg![env; file_manager fileExistsAtPath:path];
+    if !exists {
+        release(env, this);
+        return nil;
+    }
+    let main: id = msg_class![env; NSBundle mainBundle];
+    let main_path: id = msg![env; main bundlePath];
+    if msg![env; path isEqualToString:main_path] {
+        release(env, this);
+        return main;
+    }
+    let path: id = msg![env; path copy];
+    env.objc.borrow_mut::<NSBundleHostObject>(this).bundle_path = path;
+    let key = ns_string::get_static_str(env, "CFBundleIdentifier");
+    let identifier: id = msg![env; this objectForInfoDictionaryKey:key];
+    retain(env, identifier);
+    env.objc.borrow_mut::<NSBundleHostObject>(this).bundle_identifier = identifier;
+    this
+}
 - (())dealloc {
     let &NSBundleHostObject {
         bundle: _,
@@ -155,6 +197,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (id)executablePath {
+    if Some(this) != env.framework_state.foundation.ns_bundle.main_bundle {
+        let key = ns_string::get_static_str(env, "CFBundleExecutable");
+        let name: id = msg![env; this objectForInfoDictionaryKey:key];
+        if name == nil {
+            return nil;
+        }
+        let path: id = msg![env; this bundlePath];
+        return msg![env; path stringByAppendingPathComponent:name];
+    }
     let exec_path_str = env.bundle.executable_path().as_str().to_string();
     let exec_path = from_rust_string(env, exec_path_str);
     autorelease(env, exec_path)

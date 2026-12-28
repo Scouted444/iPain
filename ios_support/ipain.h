@@ -355,3 +355,15 @@ extern NSString *const UIFontTextStyleHeadline, *const UIFontTextStyleBody, *con
 @property(assign) UIWindowScene *windowScene; - (instancetype)initWithWindowScene:(UIWindowScene *)s;
 @end
 int UIApplicationMain(int, char **, NSString *, NSString *);
+@interface UIFeedbackGenerator : NSObject
+- (void)prepare;
+@end
+@interface UIImpactFeedbackGenerator : UIFeedbackGenerator
+- (instancetype)initWithStyle:(NSInteger)s; - (void)impactOccurred; - (void)impactOccurredWithIntensity:(CGFloat)i;
+@end
+@interface UISelectionFeedbackGenerator : UIFeedbackGenerator
+- (void)selectionChanged;
+@end
+@interface UINotificationFeedbackGenerator : UIFeedbackGenerator
+- (void)notificationOccurred:(NSInteger)t;
+@end

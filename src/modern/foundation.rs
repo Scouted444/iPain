@@ -139,6 +139,18 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
 
 (env, this, _cmd);
 
+@implementation NSObject: NSObject
+
++ (bool)conformsToProtocol:(id)protocol {
+    crate::objc::runtime::conforms_to_protocol(env, this, protocol.cast().cast_const())
+}
+- (bool)conformsToProtocol:(id)protocol {
+    let class = crate::objc::ObjC::read_isa(this, &env.mem);
+    crate::objc::runtime::conforms_to_protocol(env, class, protocol.cast().cast_const())
+}
+
+@end
+
 @implementation NSArray: NSObject
 
 - (id)objectAtIndexedSubscript:(NSUInteger)idx {

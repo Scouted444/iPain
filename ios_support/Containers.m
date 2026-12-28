@@ -178,6 +178,7 @@ static UIWindowScene *gScene;
 - (UIEdgeInsets)safeAreaInsets { return UIEdgeInsetsMake([UIApplication sharedApplication].isStatusBarHidden ? 0 : 20, 0, 0, 0); }
 @end
 @implementation UIApplication (Scenes)
+- (NSInteger)applicationState { return 0; } - (void)registerForRemoteNotifications {} - (BOOL)isRegisteredForRemoteNotifications { return NO; } - (NSTimeInterval)backgroundTimeRemaining { return 1e300; }
 - (NSArray *)_ip_scenes { return gScene ? @[gScene] : @[]; } - (NSSet *)connectedScenes { return gScene ? [NSSet setWithObject:gScene] : [NSSet new]; } - (NSSet *)openSessions { return gScene ? [NSSet setWithObject:gScene.session] : [NSSet new]; } - (BOOL)supportsMultipleScenes { return NO; } - (id)preferredContentSizeCategory { return @"UICTContentSizeCategoryL"; } - (NSInteger)userInterfaceLayoutDirection { return 0; }
 - (id)application:(id)a configurationForConnectingSceneSession:(id)s options:(id)o { return nil; } - (void)scene:(id)s willConnectToSession:(id)t options:(id)o {} - (void)sceneWillEnterForeground:(id)s {} - (void)sceneDidBecomeActive:(id)s {}
 /// Called by the emulator once the app has launched.

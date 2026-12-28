@@ -110,6 +110,23 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription", *const NS
 @implementation NSNull (Description)
 - (NSString *)description { return @"<null>"; }
 @end
+void *dlopen(const char *, int); struct IPDlInfo { const char *file; void *base; const char *name; void *address; }; int dladdr(const void *, struct IPDlInfo *); int _ipain_image_loaded(const char *);
+@implementation NSBundle (Loading)
+- (BOOL)isLoaded { return self == [NSBundle mainBundle] || [[self bundlePath] hasPrefix:@"/System/"] || _ipain_image_loaded([self executablePath].UTF8String); }
+- (BOOL)loadAndReturnError:(NSError **)e { if ([self isLoaded]) return YES; NSString *p = [self executablePath]; if (p && dlopen(p.UTF8String, 2)) return YES; if (e) *e = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4 userInfo:nil]; return NO; }
+- (BOOL)load { return [self loadAndReturnError:NULL]; } - (BOOL)preflightAndReturnError:(NSError **)e { return YES; } - (BOOL)unload { return NO; }
+- (Class)principalClass { if (![self load]) return Nil; NSString *n = [self objectForInfoDictionaryKey:@"NSPrincipalClass"]; return n ? NSClassFromString(n) : Nil; }
+- (Class)classNamed:(NSString *)n { return [self load] ? NSClassFromString(n) : Nil; }
+- (NSString *)privateFrameworksPath { return [[self bundlePath] stringByAppendingPathComponent:@"Frameworks"]; } - (NSURL *)privateFrameworksURL { return [NSURL fileURLWithPath:[self privateFrameworksPath]]; } - (NSString *)sharedFrameworksPath { return [[self bundlePath] stringByAppendingPathComponent:@"SharedFrameworks"]; } - (NSString *)builtInPlugInsPath { return [[self bundlePath] stringByAppendingPathComponent:@"PlugIns"]; }
+- (NSString *)developmentLocalization { return [self objectForInfoDictionaryKey:@"CFBundleDevelopmentRegion"] ?: @"en"; } - (NSDictionary *)localizedInfoDictionary { return nil; } - (NSURL *)appStoreReceiptURL { return [NSURL fileURLWithPath:[[self bundlePath] stringByAppendingPathComponent:@"StoreKit/receipt"]]; }
++ (NSBundle *)bundleForClass:(Class)c {
+    struct IPDlInfo i; if (!c || !dladdr((__bridge void *)c, &i) || !i.file) return [NSBundle mainBundle]; NSString *d = [[NSString stringWithUTF8String:i.file] stringByDeletingLastPathComponent];
+    return [d hasSuffix:@".framework"] || [d hasSuffix:@".bundle"] ? [NSBundle bundleWithPath:d] : [NSBundle mainBundle];
+}
++ (NSArray *)allFrameworks { NSMutableArray *a = [NSMutableArray array]; NSString *d = [[NSBundle mainBundle] privateFrameworksPath]; for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:d error:NULL]) if ([n hasSuffix:@".framework"]) { NSBundle *b = [NSBundle bundleWithPath:[d stringByAppendingPathComponent:n]]; if ([b isLoaded]) [a addObject:b]; } return a; }
++ (NSArray *)allBundles { return @[[NSBundle mainBundle]]; }
++ (NSBundle *)bundleWithIdentifier:(NSString *)i { if ([[[NSBundle mainBundle] bundleIdentifier] isEqualToString:i]) return [NSBundle mainBundle]; for (NSBundle *b in [self allFrameworks]) if ([[b bundleIdentifier] isEqualToString:i]) return b; return nil; }
+@end
 @implementation NSArray (Ranges)
 - (NSArray *)subarrayWithRange:(NSRange)r { NSMutableArray *a = [NSMutableArray array]; for (NSUInteger i = r.location; i < r.location + r.length; i++) [a addObject:[self objectAtIndex:i]]; return a; }
 @end

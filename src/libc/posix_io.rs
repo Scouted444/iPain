@@ -27,9 +27,15 @@ use std::io::{Read, Seek, SeekFrom, Write};
 pub struct State {
     /// File descriptors _other than stdin, stdout, and stderr_
     files: Vec<Option<PosixFileHostObject>>,
+    /// File descriptors made by `dup`, and where the file really is
+    duplicates: std::collections::HashMap<FileDescriptor, FileDescriptor>,
 }
 impl State {
     fn file_for_fd(&mut self, fd: FileDescriptor) -> Option<&mut PosixFileHostObject> {
+        if fd < NORMAL_FILENO_BASE {
+            return None;
+        }
+        let fd = self.duplicates.get(&fd).copied().unwrap_or(fd);
         self.files
             .get_mut(fd_to_file_idx(fd))
             .and_then(|file_or_none| file_or_none.as_mut())
@@ -45,6 +51,8 @@ struct PosixFileHostObject {
     needs_flush: bool,
     reached_eof: bool,
     flags: i32,
+    path: String,
+    open_flags: i32,
 }
 
 // TODO: stdin/stdout/stderr handling somehow
@@ -134,6 +142,14 @@ fn open(env: &mut Environment, path: ConstPtr<u8>, flags: i32, _args: DotDotDot)
 
 /// Special extension for host code: [open] without the [DotDotDot].
 pub fn open_direct(env: &mut Environment, path: ConstPtr<u8>, flags: i32) -> FileDescriptor {
+    let flags = if crate::abi64::is_64bit() {
+        // O_ASYNC, O_SYNC, O_EXLOCK, O_EVTONLY, O_NOCTTY, O_DIRECTORY,
+        // O_SYMLINK, O_DSYNC, O_CLOEXEC, O_NOFOLLOW_ANY make no difference
+        // here.
+        flags & !(0x40 | 0x80 | 0x20 | 0x8000 | 0x20000 | 0x100000 | 0x200000 | 0x400000 | 0x1000000 | 0x20000000)
+    } else {
+        flags
+    };
     // TODO: support more flags, this list is not complete
     assert!(
         flags
@@ -211,6 +227,8 @@ pub fn open_direct(env: &mut Environment, path: ConstPtr<u8>, flags: i32) -> Fil
                 needs_flush,
                 reached_eof: false,
                 flags: 0,
+                path: env.fs.absolute_path(GuestPath::new(&path_string)),
+                open_flags: flags,
             };
 
             find_or_create_fd(env, host_object)
@@ -608,6 +626,24 @@ pub fn close(env: &mut Environment, fd: FileDescriptor) -> i32 {
         return -1;
     }
 
+    let State { files, duplicates } = &mut env.libc_state.posix_io;
+    if duplicates.remove(&fd).is_some() {
+        files[fd_to_file_idx(fd)] = None;
+        return 0;
+    }
+    if let Some(&heir) = duplicates
+        .iter()
+        .find_map(|(duplicate, &original)| (original == fd).then_some(duplicate))
+    {
+        // The file stays open under its other number.
+        files[fd_to_file_idx(heir)] = files[fd_to_file_idx(fd)].take();
+        duplicates.remove(&heir);
+        for original in duplicates.values_mut().filter(|original| **original == fd) {
+            *original = heir;
+        }
+        return 0;
+    }
+
     let result = match env.libc_state.posix_io.files[fd_to_file_idx(fd)].take() {
         Some(file) => {
             // The actual closing of the file happens implicitly when `file`
@@ -760,6 +796,26 @@ fn fcntl(
     }
 
     match cmd {
+        // F_DUPFD, F_DUPFD_CLOEXEC
+        0 | 67 => return dup(env, fd),
+        // F_GETFL
+        3 => {
+            if fd < NORMAL_FILENO_BASE {
+                return O_RDWR;
+            }
+            let file = env.libc_state.posix_io.file_for_fd(fd).unwrap();
+            return file.open_flags & (O_ACCMODE | O_APPEND | O_NONBLOCK);
+        }
+        // F_GETPATH
+        50 => {
+            let buffer: MutPtr<u8> = args.start().next(env);
+            let file = env.libc_state.posix_io.file_for_fd(fd).unwrap();
+            let path = [file.path.as_bytes(), b"\0"].concat();
+            env.mem
+                .bytes_at_mut(buffer, path.len() as GuestUSize)
+                .copy_from_slice(&path);
+        }
+        F_NOCACHE if crate::abi64::is_64bit() => {}
         F_GETFD => {
             let file = env.libc_state.posix_io.file_for_fd(fd).unwrap();
             return file.flags;
@@ -841,9 +897,37 @@ fn fcntl(
         F_RDADVISE => {
             log_dbg!("TODO: Ignoring F_RDADVISE for file descriptor {}", fd);
         }
+        _ if crate::abi64::is_64bit() => {
+            log_dbg!("Ignoring fcntl({}, {})", fd, cmd);
+        }
         _ => unimplemented!(),
     }
     0 // success
+}
+
+fn dup(env: &mut Environment, fd: FileDescriptor) -> FileDescriptor {
+    set_errno(env, 0);
+    if (0..NORMAL_FILENO_BASE).contains(&fd) {
+        return fd;
+    }
+    if env.libc_state.posix_io.file_for_fd(fd).is_none() {
+        set_errno(env, EBADF);
+        return -1;
+    }
+    let state = &mut env.libc_state.posix_io;
+    let original = state.duplicates.get(&fd).copied().unwrap_or(fd);
+    // This reserves the number.
+    let placeholder = PosixFileHostObject {
+        file: GuestFile::Directory,
+        needs_flush: false,
+        reached_eof: false,
+        flags: 0,
+        path: String::new(),
+        open_flags: 0,
+    };
+    let new = find_or_create_fd(env, placeholder);
+    env.libc_state.posix_io.duplicates.insert(new, original);
+    new
 }
 
 fn flock(env: &mut Environment, fd: FileDescriptor, operation: FLockFlag) -> i32 {
@@ -934,6 +1018,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(write(_, _, _)),
     export_c_func!(pwrite(_, _, _, _)),
     export_c_func!(lseek(_, _, _)),
+    export_c_func!(dup(_)),
     export_c_func!(close(_)),
     export_c_func!(rename(_, _)),
     export_c_func!(getcwd(_, _)),
@@ -971,6 +1056,8 @@ pub fn find_or_create_socket(env: &mut Environment) -> FileDescriptor {
         needs_flush: false,
         reached_eof: false,
         flags: 0,
+        path: String::new(),
+        open_flags: O_RDWR,
     };
     find_or_create_fd(env, host_object)
 }

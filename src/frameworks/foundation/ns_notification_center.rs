@@ -118,6 +118,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (())removeObserver:(id)observer
                 name:(NSNotificationName)name
               object:(id)object {
+    if observer == nil && crate::abi64::is_64bit() {
+        return;
+    }
     assert!(observer != nil); // TODO
 
     let name = if name == nil {

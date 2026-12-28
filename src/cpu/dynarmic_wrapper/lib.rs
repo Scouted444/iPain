@@ -30,6 +30,10 @@ pub struct touchHLE_DynarmicContext {
     pub x: [u64; 31],
     /// 64-bit mode only: vector registers, two elements each
     pub v: [u64; 64],
+    /// 64-bit mode only: where thread-local variables are
+    pub tpidr: u64,
+    /// 64-bit mode only: block of memory that iOS keeps for each thread
+    pub tpidrro: u64,
 }
 
 impl Default for touchHLE_DynarmicContext {
@@ -41,6 +45,8 @@ impl Default for touchHLE_DynarmicContext {
             fpscr: 0,
             x: [0; 31],
             v: [0; 64],
+            tpidr: 0,
+            tpidrro: 0,
         }
     }
 }
@@ -64,6 +70,10 @@ extern "C" {
     pub fn touchHLE_DynarmicWrapper_x(cpu: *mut touchHLE_DynarmicWrapper) -> *mut u64;
     /// Null unless in 64-bit mode.
     pub fn touchHLE_DynarmicWrapper_v(cpu: *mut touchHLE_DynarmicWrapper) -> *mut u64;
+    pub fn touchHLE_DynarmicWrapper_set_thread_block(
+        cpu: *mut touchHLE_DynarmicWrapper,
+        address: u64,
+    );
     pub fn touchHLE_DynarmicWrapper_delete(cpu: *mut touchHLE_DynarmicWrapper);
     pub fn touchHLE_DynarmicWrapper_regs_const(cpu: *const touchHLE_DynarmicWrapper) -> *const u32;
     pub fn touchHLE_DynarmicWrapper_regs_mut(cpu: *mut touchHLE_DynarmicWrapper) -> *mut u32;

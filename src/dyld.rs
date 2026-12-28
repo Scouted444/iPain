@@ -720,6 +720,9 @@ impl Dyld {
             } else if bind.optional {
                 // Either there's a fallback already in place, or the pointer is
                 // null, which tells the app that this doesn't exist.
+                if mem.read(ptr_ptr).is_null() {
+                    crate::modern::report_missing(format!("optional {}", &name[1..]));
+                }
                 continue;
             } else if info.stub_pointers.contains(&bind.addr) {
                 let func = match missing_functions.get(name) {

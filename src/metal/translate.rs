@@ -48,6 +48,14 @@ pub struct Translated {
     pub attributes: BTreeMap<u32, bool>,
     /// Names and GLSL types of what gets passed to the fragment shader.
     pub varyings: BTreeMap<String, Varying>,
+    /// Compute shaders only: buffers that can change
+    pub written_buffers: BTreeSet<u32>,
+    /// Compute shaders only: threadgroup memory whose size the app chooses. In
+    /// the source, that's `SHARED_SIZE_N` for index N.
+    pub shared: BTreeSet<u32>,
+    /// Compute shaders only: textures that get written to. For each of those,
+    /// there's an image unit with the same number.
+    pub images: Vec<TextureUse>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +70,31 @@ pub struct TextureUse {
     pub sampler: SamplerRef,
     pub dimension: Dimension,
     pub compare: bool,
+    pub kind: TextureKind,
+}
+impl TextureUse {
+    /// Type of the uniform
+    pub(super) fn glsl(&self) -> String {
+        let shadow = if self.compare { "Shadow" } else { "" };
+        format!("{}sampler{}{shadow}", self.kind.prefix(), self.dimension.glsl())
+    }
+}
+
+/// What the numbers in a texture are
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextureKind {
+    Float,
+    Int,
+    Uint,
+}
+impl TextureKind {
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            TextureKind::Float => "",
+            TextureKind::Int => "i",
+            TextureKind::Uint => "u",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,9 +114,12 @@ pub enum Dimension {
     D3,
     Cube,
     CubeArray,
+    D2Multisample,
+    /// `texture_buffer`
+    Buffer,
 }
 impl Dimension {
-    fn glsl(self) -> &'static str {
+    pub(super) fn glsl(self) -> &'static str {
         match self {
             // OpenGL has 1D textures too, but it's simpler not to use them.
             Dimension::D1 | Dimension::D2 => "2D",
@@ -91,12 +127,14 @@ impl Dimension {
             Dimension::D3 => "3D",
             Dimension::Cube => "Cube",
             Dimension::CubeArray => "CubeArray",
+            Dimension::D2Multisample => "2DMS",
+            Dimension::Buffer => "Buffer",
         }
     }
-    fn coordinates(self) -> usize {
+    pub(super) fn coordinates(self) -> usize {
         match self {
-            Dimension::D1 => 1,
-            Dimension::D2 | Dimension::D2Array => 2,
+            Dimension::D1 | Dimension::Buffer => 1,
+            Dimension::D2 | Dimension::D2Array | Dimension::D2Multisample => 2,
             Dimension::D3 | Dimension::Cube | Dimension::CubeArray => 3,
         }
     }
@@ -166,7 +204,7 @@ fn metadata_after(module: &Module, node: &[Option<usize>], key: &str) -> Option<
 }
 
 /// Turn the name of a value that's passed between shaders into an identifier.
-fn varying_name(name: &str) -> String {
+pub(super) fn varying_name(name: &str) -> String {
     let mut res = "v_".to_string();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -250,7 +288,7 @@ fn components(
     state.result
 }
 
-fn float_literal(value: f64) -> String {
+pub(super) fn float_literal(value: f64) -> String {
     if value.is_nan() {
         "(0.0 / 0.0)".to_string()
     } else if value.is_infinite() {
@@ -1513,6 +1551,7 @@ impl<'a> Translator<'a> {
             sampler,
             dimension,
             compare,
+            kind: TextureKind::Float,
         };
         let slot = match self.result.textures.iter().position(|other| *other == use_) {
             Some(slot) => slot,
@@ -2153,9 +2192,7 @@ impl<'a> Translator<'a> {
             writeln!(outside, "uniform int {prefix}off_{index};").unwrap();
         }
         for (i, texture) in self.result.textures.iter().enumerate() {
-            let shadow = if texture.compare { "Shadow" } else { "" };
-            let dimension = texture.dimension.glsl();
-            writeln!(outside, "uniform sampler{dimension}{shadow} {prefix}tex_{i};").unwrap();
+            writeln!(outside, "uniform {} {prefix}tex_{i};", texture.glsl()).unwrap();
         }
         if self.stage == Stage::Vertex {
             outside.push_str("uniform int vs_base_instance;\n");
@@ -2197,7 +2234,7 @@ impl<'a> Translator<'a> {
     }
 }
 
-const HELPERS: &str = "\
+pub(super) const HELPERS: &str = "\
 float ip_half(uint h) {
     uint e = h >> 10 & 31u, m = h & 1023u;
     float r = e == 0u ? float(m) / 16777216.0

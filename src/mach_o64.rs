@@ -36,6 +36,9 @@ const LC_MAIN: u32 = 0x80000028;
 const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 const LC_DYLD_CHAINED_FIXUPS: u32 = 0x80000034;
 
+/// Addresses of all libraries with thread-local variables. See `System.c`.
+pub static TLS_IMAGES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
 /// Everything about a 64-bit binary that has no equivalent in [MachO].
 #[derive(Debug, Default)]
 pub struct Info64 {
@@ -46,6 +49,11 @@ pub struct Info64 {
     pub stub_pointers: HashSet<u32>,
     /// Addresses of static initializers, if specified in the modern way.
     pub initializers: Vec<u32>,
+    /// Where it has been loaded, and from where
+    pub load_addr: u32,
+    pub path: String,
+    /// The app has a copy of this library, but hasn't loaded it yet.
+    pub deferred: bool,
 }
 
 #[derive(Debug)]
@@ -481,7 +489,10 @@ pub fn load(bytes: &[u8], mem: &mut Mem, name: String, load_addr: u32) -> Res<Ma
         segments: Vec::new(),
         base: base.ok_or("Executable has no code")?,
         load_addr,
-        info: Default::default(),
+        info: Info64 {
+            load_addr,
+            ..Default::default()
+        },
     };
 
     let mut dynamic_libraries = Vec::new();
@@ -531,6 +542,23 @@ pub fn load(bytes: &[u8], mem: &mut Mem, name: String, load_addr: u32) -> Res<Ma
                         // binaries, so there's no need to mark it specially.
                         8 => {
                             stubs.push((addr, size));
+                            SectionType::Normal
+                        }
+                        // Thread-local variables. Each library that has them
+                        // gets a number, which goes where the system would put
+                        // the key.
+                        0x13 => {
+                            let key = {
+                                let mut images = TLS_IMAGES.lock().unwrap();
+                                if !images.contains(&load_addr) {
+                                    images.push(load_addr);
+                                }
+                                images.len() as u64 - 1
+                            };
+                            for i in 0..size / 24 {
+                                let key_ptr: MutPtr<u64> = Ptr::from_bits(addr + i * 24 + 8);
+                                loader.mem.write(key_ptr, key);
+                            }
                             SectionType::Normal
                         }
                         0x16 => {

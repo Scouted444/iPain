@@ -28,6 +28,7 @@ use std::sync::Mutex;
 pub mod foundation;
 pub mod path;
 pub mod support;
+mod system;
 pub mod view;
 
 pub const EXTENSIONS: &[ClassExports] = &[foundation::EXTENSIONS, path::EXTENSIONS, view::EXTENSIONS];
@@ -38,7 +39,7 @@ pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
     aliases: &[],
     class_exports: &[foundation::CLASSES, path::CLASSES, view::CLASSES],
     constant_exports: &[support::CONSTANTS],
-    function_exports: &[path::FUNCTIONS, support::FUNCTIONS, crate::metal::api::FUNCTIONS],
+    function_exports: &[path::FUNCTIONS, support::FUNCTIONS, system::FUNCTIONS, system::FUNCTIONS, crate::metal::api::FUNCTIONS],
 };
 
 #[derive(Default)]
@@ -90,6 +91,9 @@ static MISSING_FEATURES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Record that an app wanted to use something that isn't implemented. The
 /// launcher looks for these lines in the log to explain why an app doesn't work
 /// right. Each feature is only reported once.
+/// What 64-bit apps think they are running on: an iPhone 8
+pub const DEVICE_64: &str = "iPhone10,1";
+
 pub fn report_missing(feature: String) {
     if MISSING_FEATURES.lock().unwrap().insert(feature.clone()) {
         echo!("[missing] {}", feature);

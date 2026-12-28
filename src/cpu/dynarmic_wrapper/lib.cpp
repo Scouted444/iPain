@@ -42,6 +42,10 @@ struct touchHLE_DynarmicContext {
   // 64-bit mode only
   std::array<std::uint64_t, 31> x;
   std::array<std::uint64_t, 64> v;
+  // Address of thread-local variables
+  std::uint64_t tpidr;
+  // Address of the block of memory that iOS keeps for each thread
+  std::uint64_t tpidrro;
 };
 }
 
@@ -53,6 +57,7 @@ public:
   virtual std::uint32_t *regs() = 0;
   virtual std::uint64_t *x() { return nullptr; }
   virtual std::uint64_t *v() { return nullptr; }
+  virtual void set_thread_block(std::uint64_t address) {}
   virtual std::uint32_t cpsr() const = 0;
   virtual void set_cpsr(std::uint32_t cpsr) = 0;
   virtual void invalidate_cache_range(VAddr start, std::uint32_t size) = 0;
@@ -297,7 +302,7 @@ public:
 
   void swap_context(touchHLE_DynarmicContext *context) override {
     touchHLE_DynarmicContext tmp = {cpu->Regs(), cpu->ExtRegs(), cpu->Cpsr(),
-                                    cpu->Fpscr(), {}, {}};
+                                    cpu->Fpscr(), {}, {}, 0, 0};
     cpu->Regs() = context->regs;
     cpu->ExtRegs() = context->extregs;
     cpu->SetCpsr(context->cpsr);
@@ -532,6 +537,9 @@ public:
   std::uint32_t *regs() override { return regs32.data(); }
   std::uint64_t *x() override { return x_regs.data(); }
   std::uint64_t *v() override { return v_regs.data(); }
+  void set_thread_block(std::uint64_t address) override {
+    tpidrro_el0 = address;
+  }
 
   std::uint32_t cpsr() const override { return 0; }
   void set_cpsr(std::uint32_t) override {}
@@ -545,6 +553,8 @@ public:
     std::swap(context->x, x_regs);
     std::swap(context->v, v_regs);
     std::swap(context->cpsr, pstate);
+    std::swap(context->tpidr, tpidr_el0);
+    std::swap(context->tpidrro, tpidrro_el0);
     cpu->ClearExclusiveState();
   }
 
@@ -606,6 +616,10 @@ CpuBase *touchHLE_DynarmicWrapper_new(void *direct_memory_access_ptr,
 }
 std::uint64_t *touchHLE_DynarmicWrapper_x(CpuBase *cpu) { return cpu->x(); }
 std::uint64_t *touchHLE_DynarmicWrapper_v(CpuBase *cpu) { return cpu->v(); }
+void touchHLE_DynarmicWrapper_set_thread_block(CpuBase *cpu,
+                                               std::uint64_t address) {
+  cpu->set_thread_block(address);
+}
 void touchHLE_DynarmicWrapper_delete(CpuBase *cpu) { delete cpu; }
 
 const std::uint32_t *

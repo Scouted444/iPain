@@ -29,6 +29,10 @@ use std::path::{Path, PathBuf};
 /// touchHLE.
 pub const DYLIBS_DIR: &str = "dylibs";
 
+/// Name of the directory containing open-source libraries for 64-bit apps, like
+/// the C++ and Swift runtimes.
+pub const LIBRARIES_64_DIR: &str = "libraries64";
+
 /// Name of the directory containing fonts bundled with touchHLE.
 pub const FONTS_DIR: &str = "fonts";
 

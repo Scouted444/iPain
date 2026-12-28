@@ -157,7 +157,7 @@ fn pthread_attr_setschedpolicy(
     policy: i32,
 ) -> i32 {
     check_magic!(env, attr, MAGIC_ATTR);
-    log!(
+    log_dbg!(
         "TODO: pthread_attr_setschedpolicy({:?}, {}) (ignored)",
         attr,
         policy
@@ -171,7 +171,7 @@ fn pthread_attr_setschedparam(
 ) -> i32 {
     check_magic!(env, attr, MAGIC_ATTR);
     let sched_param = env.mem.read(param);
-    log!(
+    log_dbg!(
         "TODO: pthread_attr_setschedparam({:?}, {:?}) (ignored)",
         attr,
         sched_param
@@ -335,7 +335,7 @@ fn pthread_detach(env: &mut Environment, thread: pthread_t) -> i32 {
         return EINVAL;
     }
 
-    log!("TODO: pthread_detach({:?})", thread);
+    log_dbg!("TODO: pthread_detach({:?})", thread);
     0
 }
 

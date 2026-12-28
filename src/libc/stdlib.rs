@@ -267,7 +267,7 @@ fn div(_env: &mut Environment, numer: i32, denom: i32) -> div_t {
 fn getenv(env: &mut Environment, name: ConstPtr<u8>) -> MutPtr<u8> {
     let name_cstr = env.mem.cstr_at(name);
     let Some(&value) = env.env_vars.get(name_cstr) else {
-        log!(
+        log_dbg!(
             "Warning: getenv() for {:?} ({:?}) unhandled",
             name,
             std::str::from_utf8(name_cstr)

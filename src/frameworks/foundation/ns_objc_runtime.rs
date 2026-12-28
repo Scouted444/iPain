@@ -33,6 +33,12 @@ fn NSClassFromString(env: &mut Environment, string: id) -> Class {
     // TODO: avoid copy?
     let string = ns_string::to_rust_string(env, string);
 
+    if crate::abi64::is_64bit() {
+        // Newer apps use this for features of newer iOS versions, and have to
+        // expect that they don't exist.
+        return crate::objc::runtime::look_up_class(env, &string);
+    }
+
     // While this method is supposed to return nil if the class is not found,
     // touchHLE is missing many classes that apps might expect to be present,
     // so this could be troublesome. So, let's use get_known_class, which panics

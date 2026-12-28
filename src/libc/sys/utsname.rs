@@ -44,7 +44,12 @@ fn uname(env: &mut Environment, name: MutPtr<utsname>) -> i32 {
     let version = b"7A341\0";
     uts_name.version[..version.len()].copy_from_slice(version);
     // Same as sysctlbyname 'hw.machine'
-    let machine = b"iPhone1,1\0";
+    let machine_64 = [crate::modern::DEVICE_64.as_bytes(), b"\0"].concat();
+    let machine: &[u8] = if crate::abi64::is_64bit() {
+        &machine_64
+    } else {
+        b"iPhone1,1\0"
+    };
     uts_name.machine[..machine.len()].copy_from_slice(machine);
 
     0 // Success

@@ -8,6 +8,35 @@
 #pragma once
 #import "ipain.h"
 
+// More of Foundation that touchHLE has
+#define Nil ((Class)0)
+@interface NSURL : NSObject
++ (instancetype)URLWithString:(NSString *)s; + (instancetype)fileURLWithPath:(NSString *)p; - (NSString *)path; - (NSString *)absoluteString; - (BOOL)isFileURL;
+@end
+@interface NSFileManager : NSObject
++ (NSFileManager *)defaultManager; - (BOOL)fileExistsAtPath:(NSString *)p; - (NSArray *)contentsOfDirectoryAtPath:(NSString *)p error:(NSError **)e;
+@end
+@interface NSString (IPMore)
+- (NSString *)stringByAppendingPathComponent:(NSString *)s; - (NSString *)stringByDeletingLastPathComponent; - (NSString *)lastPathComponent; - (NSString *)pathExtension; - (NSString *)lowercaseString;
+@end
+@interface NSBundle (IPMore)
++ (NSBundle *)bundleWithPath:(NSString *)p; - (NSString *)bundlePath; - (NSString *)executablePath; - (NSString *)bundleIdentifier; - (BOOL)load; - (BOOL)isLoaded; - (NSString *)privateFrameworksPath;
+@end
+
+typedef __builtin_va_list va_list;
+#define va_start(a, b) __builtin_va_start(a, b)
+#define va_arg(a, T) __builtin_va_arg(a, T)
+#define va_end(a) __builtin_va_end(a)
+@interface NSString (IPFormat)
+- (instancetype)initWithFormat:(NSString *)f arguments:(va_list)a;
+@end
+@interface NSException : NSObject
+@property(readonly, copy) NSString *name; @property(readonly, copy) NSString *reason; @property(readonly, copy) NSDictionary *userInfo;
++ (NSException *)exceptionWithName:(NSString *)n reason:(NSString *)r userInfo:(NSDictionary *)u; - (instancetype)initWithName:(NSString *)n reason:(NSString *)r userInfo:(NSDictionary *)u; - (void)raise;
+@end
+@interface NSAssertionHandler : NSObject
+@end
+
 struct IPTerm { int32_t var; int32_t _pad; double coef; };
 struct IPConstraint { struct IPTerm terms[6]; int32_t count; int32_t relation; double constant, priority; };
 /// Solve a system of linear constraints. Returns the number of required ones

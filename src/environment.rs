@@ -293,6 +293,29 @@ static ENVIRONMENT_INSTANCE_EXISTS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Load a 64-bit app and all the libraries that come with it.
+/// Some code accesses thread-specific data without asking the system where it
+/// is. This is enough for all slots.
+const THREAD_BLOCK_SIZE: GuestUSize = 1024 * 8;
+
+/// Some libraries of iOS are open source, so there can be a real copy of them.
+fn open_source_library(path: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let name = path.rsplit('/').next()?;
+    let file = match name {
+        "libc++.1.dylib" | "libc++abi.dylib" | "libunwind.dylib" => "libc++.1.dylib".to_string(),
+        _ if name.starts_with("libswift") => format!("swift/{name}"),
+        _ => return None,
+    };
+    let path = format!("{}/{file}", crate::paths::LIBRARIES_64_DIR);
+    let mut bytes = Vec::new();
+    crate::paths::ResourceFile::open(&path)
+        .ok()?
+        .get()
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
 fn load_64bit_app(
     bundle: &bundle::Bundle,
     fs: &fs::Fs,
@@ -308,49 +331,82 @@ fn load_64bit_app(
 
     let executable_path = bundle.executable_path();
     let executable_dir = executable_path.parent().unwrap().as_str().to_string();
-    let mut load = |bytes: &[u8], name: &str| {
-        let res = crate::mach_o64::load(bytes, mem, name.to_string(), next_addr)?;
+    let mut load = |bytes: &[u8], path: &str| {
+        let name = path.rsplit('/').next().unwrap();
+        let mut res = crate::mach_o64::load(bytes, mem, name.to_string(), next_addr)?;
+        res.info64.as_mut().unwrap().path = path.to_string();
         next_addr = res.last_segment_end.next_multiple_of(PAGE_SIZE_64) + PAGE_SIZE_64;
         Ok::<_, &'static str>(res)
     };
-    let executable = load(executable_bytes, executable_path.file_name().unwrap())
+    let executable = load(executable_bytes, executable_path.as_str())
         .map_err(|e| format!("Could not load executable: {e}"))?;
-    let support = load(crate::modern::support::LIBRARY, "libipain.dylib")
+    let support = load(crate::modern::support::LIBRARY, "/usr/lib/libipain.dylib")
         .map_err(|e| format!("Could not load support library: {e}"))?;
+
+    // Apps can load their own libraries later. Finding a place for them in
+    // memory at that point would be difficult, so this is done right away, but
+    // their code only runs once the app asks for them.
+    let mut embedded = Vec::new();
+    let frameworks = format!("{executable_dir}/Frameworks");
+    if let Ok(names) = fs.enumerate(fs::GuestPath::new(&frameworks)) {
+        for name in names {
+            let path = match name.strip_suffix(".framework") {
+                Some(library) => format!("{frameworks}/{name}/{library}"),
+                None if name.ends_with(".dylib") => format!("{frameworks}/{name}"),
+                None => continue,
+            };
+            if fs.is_file(fs::GuestPath::new(&path)) {
+                embedded.push(path);
+            }
+        }
+    }
+    embedded.sort();
 
     let mut dylibs: Vec<mach_o::MachO> = Vec::new();
     let mut queue: Vec<String> = executable.dynamic_libraries.clone();
     let mut seen = HashSet::new();
-    while let Some(path) = queue.pop() {
-        if !seen.insert(path.clone())
-            || crate::dyld::DYLIB_LIST
-                .iter()
-                .any(|d| d.path == path || d.aliases.contains(&path.as_str()))
-        {
-            continue;
-        }
+    let mut deferred = false;
+    loop {
+        let Some(path) = queue.pop().or_else(|| {
+            deferred = true;
+            embedded.pop()
+        }) else {
+            break;
+        };
         let relative = ["@rpath/", "@executable_path/", "@loader_path/"]
             .iter()
             .find_map(|prefix| path.strip_prefix(prefix));
-        let candidates = relative.map_or(vec![], |path| {
+        let candidates = relative.map_or(vec![path.clone()], |path| {
             vec![
                 format!("{executable_dir}/Frameworks/{path}"),
                 format!("{executable_dir}/{path}"),
             ]
         });
-        let Some(found) = candidates
+        let found = candidates
+            .into_iter()
+            .find(|path| fs.is_file(fs::GuestPath::new(path)));
+        if !seen.insert(found.clone().unwrap_or(path.clone())) {
+            continue;
+        }
+        let (found, bytes) = if let Some(bytes) = open_source_library(&path) {
+            (path.clone(), bytes)
+        } else if crate::dyld::DYLIB_LIST
             .iter()
-            .find(|path| fs.is_file(fs::GuestPath::new(path)))
-        else {
+            .any(|d| d.path == path || d.aliases.contains(&path.as_str()))
+        {
+            continue;
+        } else if let Some(found) = found {
+            let bytes = fs
+                .read(fs::GuestPath::new(&found))
+                .map_err(|_| format!("Could not read {found:?}"))?;
+            (found, bytes)
+        } else {
             log!("Warning: app depends on missing library {:?}", path);
             continue;
         };
-        let found = fs::GuestPath::new(found);
-        let bytes = fs
-            .read(found)
-            .map_err(|_| format!("Could not read {found:?}"))?;
-        let dylib = load(&bytes, found.file_name().unwrap())
-            .map_err(|e| format!("Could not load {path}: {e}"))?;
+        let mut dylib =
+            load(&bytes, &found).map_err(|e| format!("Could not load {path}: {e}"))?;
+        dylib.info64.as_mut().unwrap().deferred = deferred;
         queue.extend(dylib.dynamic_libraries.iter().cloned());
         dylibs.push(dylib);
     }
@@ -635,6 +691,15 @@ impl Environment {
                         if env.objc.is_unimplemented_class(class) || env.objc.is_fake_class(class) {
                             continue;
                         }
+                        if env.bins.iter().any(|bin| {
+                            bin.info64.as_ref().is_some_and(|info| {
+                                info.deferred
+                                    && (info.load_addr..bin.last_segment_end)
+                                        .contains(&class.to_bits())
+                            })
+                        }) {
+                            continue;
+                        }
                         if env
                             .objc
                             .object_has_uninherited_method(&env.mem, class, load_sel)
@@ -665,41 +730,20 @@ impl Environment {
 
                     // Static initializers for libraries must be run before
                     // the initializer in the app binary.
-                    for bin_idx in env.get_sorted_bin_indices().unwrap() {
-                        let Some(bin) = env.bins.get(bin_idx) else {
-                            continue;
-                        };
-                        if let Some(info64) = &bin.info64 {
-                            for addr in info64.initializers.clone() {
-                                let func = GuestFunction::from_addr_with_thumb_bit(addr);
-                                () = func.call_from_host(env, ());
-                            }
-                        }
-                        let Some(bin) = env.bins.get(bin_idx) else {
-                            continue;
-                        };
-                        let Some(section) =
-                            bin.get_section(mach_o::SectionType::ModInitFuncPointers)
-                        else {
-                            continue;
-                        };
+                    if crate::abi64::is_64bit() {
+                        let block = env.mem.calloc(THREAD_BLOCK_SIZE);
+                        env.cpu.set_thread_block(block.to_bits());
+                    }
 
-                        log_dbg!("Calling static initializers for {:?}", bin.name);
-                        let entry_size = crate::abi64::ptr_size();
-                        assert!(section.size % entry_size == 0);
-                        let base: mem::ConstPtr<abi::GuestFunction> =
-                            mem::Ptr::from_bits(section.addr);
-                        let count = section.size / entry_size;
-                        for i in 0..count {
-                            let func = env.mem.read(base + i);
-                            log_dbg!(
-                                "Calling static initializer at {:?} from {:?}",
-                                func,
-                                (base + i)
-                            );
-                            () = func.call_from_host(env, ());
-                        }
-                        log_dbg!("Static initialization done");
+                    let mut order = env.get_sorted_bin_indices().unwrap();
+                    // Everything else in 64-bit apps relies on these two.
+                    order.sort_by_key(|&i| match env.bins[i].name.as_str() {
+                        "libipain.dylib" => 0,
+                        "libc++.1.dylib" => 1,
+                        _ => 2,
+                    });
+                    for bin_idx in order {
+                        env.run_static_initializers(bin_idx);
                     }
 
                     {
@@ -831,6 +875,93 @@ impl Environment {
 
         env.cpu.branch(entry_point_addr);
         Ok(env)
+    }
+
+    fn run_static_initializers(&mut self, bin_idx: usize) {
+        let Some(bin) = self.bins.get(bin_idx) else {
+            return;
+        };
+        if let Some(info64) = &bin.info64 {
+            if info64.deferred {
+                return;
+            }
+            for addr in info64.initializers.clone() {
+                let func = GuestFunction::from_addr_with_thumb_bit(addr);
+                () = func.call_from_host(self, ());
+            }
+        }
+        let bin = &self.bins[bin_idx];
+        let Some(section) = bin.get_section(mach_o::SectionType::ModInitFuncPointers) else {
+            return;
+        };
+        log_dbg!("Calling static initializers for {:?}", bin.name);
+        let entry_size = crate::abi64::ptr_size();
+        assert!(section.size % entry_size == 0);
+        let base: mem::ConstPtr<abi::GuestFunction> = mem::Ptr::from_bits(section.addr);
+        let count = section.size / entry_size;
+        for i in 0..count {
+            let func = self.mem.read(base + i);
+            log_dbg!(
+                "Calling static initializer at {:?} from {:?}",
+                func,
+                (base + i)
+            );
+            () = func.call_from_host(self, ());
+        }
+        log_dbg!("Static initialization done");
+    }
+
+    /// Start using a library that's part of a 64-bit app. Returns its address.
+    pub fn load_embedded_library(&mut self, path: &str) -> Option<u32> {
+        // There may be relative parts in the path, so only compare the end.
+        let name = path.rsplit('/').next().unwrap();
+        let idx = self.bins.iter().position(|bin| {
+            bin.info64
+                .as_ref()
+                .is_some_and(|info| info.path == path || info.path.rsplit('/').next() == Some(name))
+        })?;
+        let info = self.bins[idx].info64.as_mut().unwrap();
+        let load_addr = info.load_addr;
+        if !std::mem::take(&mut info.deferred) {
+            return Some(load_addr);
+        }
+        log!("App loads its library {:?}.", self.bins[idx].name);
+        for path in self.bins[idx].dynamic_libraries.clone() {
+            self.load_embedded_library(&path);
+        }
+        let load_sel = self
+            .objc
+            .register_host_selector("load".to_string(), &mut self.mem);
+        let range = load_addr..self.bins[idx].last_segment_end;
+        let mut classes: Vec<objc::Class> = self
+            .objc
+            .all_classes()
+            .map(|(_, &class)| class)
+            .filter(|class| range.contains(&class.to_bits()))
+            .filter(|&class| {
+                !self.objc.is_unimplemented_class(class) && !self.objc.is_fake_class(class)
+            })
+            .collect();
+        // Superclasses come first
+        let depth = |mut class| {
+            let mut depth = 0;
+            while class != objc::nil && !self.objc.is_unimplemented_class(class) {
+                class = self.objc.get_superclass(class);
+                depth += 1;
+            }
+            depth
+        };
+        classes.sort_by_key(|&class| (depth(class), class.to_bits()));
+        for class in classes {
+            if self
+                .objc
+                .object_has_uninherited_method(&self.mem, class, load_sel)
+            {
+                () = objc::msg_send_no_initialize(self, (class, load_sel));
+            }
+        }
+        self.run_static_initializers(idx);
+        Some(load_addr)
     }
 
     /// Create a new Environment to swap with.
@@ -1090,11 +1221,15 @@ impl Environment {
             env
         });
 
+        let mut guest_context = cpu::CpuContext::new();
+        if crate::abi64::is_64bit() {
+            guest_context.tpidrro = self.mem.calloc(THREAD_BLOCK_SIZE).to_bits().into();
+        }
         self.threads.push(Thread {
             state: ThreadState::Running,
             blocked_by: ThreadBlock::NotBlocked,
             return_value: None,
-            guest_context: Some(Box::new(cpu::CpuContext::new())),
+            guest_context: Some(Box::new(guest_context)),
             host_context: Some(thread_routine),
             stack: Some(stack_alloc.to_bits()..=(stack_high_addr - 1)),
             framework_state: Default::default(),

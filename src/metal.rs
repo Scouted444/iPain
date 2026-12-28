@@ -20,5 +20,6 @@ pub mod api;
 pub mod bitcode;
 pub mod formats;
 pub mod metallib;
+pub mod msl;
 pub mod render;
 pub mod translate;

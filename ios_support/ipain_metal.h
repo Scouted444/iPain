@@ -13,6 +13,7 @@ typedef struct { NSUInteger width, height, depth; } MTLSize;
 typedef struct { MTLOrigin origin; MTLSize size; } MTLRegion;
 typedef struct { double originX, originY, width, height, znear, zfar; } MTLViewport;
 typedef struct { NSUInteger x, y, width, height; } MTLScissorRect;
+typedef struct { NSUInteger size, align; } MTLSizeAndAlign;
 typedef struct { double red, green, blue, alpha; } MTLClearColor;
 static inline MTLSize MTLSizeMake(NSUInteger w, NSUInteger h, NSUInteger d) { return (MTLSize){w, h, d}; }
 static inline MTLRegion MTLRegionMake2D(NSUInteger x, NSUInteger y, NSUInteger w, NSUInteger h) { return (MTLRegion){{x, y, 0}, {w, h, 1}}; }

@@ -631,6 +631,14 @@ impl<T, const MUT: bool> GuestArg for Ptr<T, MUT> {
     }
 }
 
+impl GuestRet for GuestFunction {
+    fn from_regs(regs: &[u32]) -> Self {
+        <Self as GuestArg>::from_regs(regs)
+    }
+    fn to_regs(self, regs: &mut [u32]) {
+        <Self as GuestArg>::to_regs(self, regs)
+    }
+}
 impl GuestArg for GuestFunction {
     const REG_COUNT: usize = <ConstVoidPtr as GuestArg>::REG_COUNT;
     fn from_regs(regs: &[u32]) -> Self {

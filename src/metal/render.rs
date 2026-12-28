@@ -13,12 +13,14 @@
 
 use super::formats::{pixel_format, vertex_format, Format};
 use super::metallib::{Entry, Stage};
+use super::msl;
 use super::translate::{Dimension, SamplerRef, TextureUse};
 use super::{bitcode, metallib, translate};
 use crate::mem::{Mem, MutPtr, Ptr};
 use crate::modern::report_missing;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::CString;
+use std::rc::Rc;
 use touchHLE_gl_bindings::gl33core as gl;
 use touchHLE_gl_bindings::gl33core::types::*;
 
@@ -134,8 +136,12 @@ struct DepthStencil {
     stencil: Option<[StencilSide; 2]>,
 }
 
+#[derive(Clone)]
 struct Library {
-    entries: Vec<Entry>,
+    /// Compiled functions, or just their names if there's a `program`
+    entries: Rc<Vec<Entry>>,
+    program: Option<Rc<msl::Program>>,
+    constants: msl::FunctionConstants,
 }
 
 enum Object {
@@ -915,7 +921,40 @@ impl Renderer {
 
     pub fn new_library(&mut self, data: &[u8]) -> Result<u32, String> {
         let entries = metallib::parse(data)?;
-        Ok(self.add(Object::Library(Library { entries })))
+        Ok(self.add(Object::Library(Library {
+            entries: Rc::new(entries),
+            program: None,
+            constants: Default::default(),
+        })))
+    }
+    /// Same, but from source code
+    pub fn compile_library(&mut self, source: &str) -> Result<u32, String> {
+        let program = msl::compile(source)?;
+        let entries = program
+            .functions()
+            .into_iter()
+            .map(|(name, stage)| Entry {
+                name,
+                stage,
+                code: vec![],
+            })
+            .collect();
+        Ok(self.add(Object::Library(Library {
+            entries: Rc::new(entries),
+            program: Some(Rc::new(program)),
+            constants: Default::default(),
+        })))
+    }
+    /// Get a version of a library with values for function constants.
+    pub fn specialize_library(&mut self, id: u32, constants: msl::FunctionConstants) -> u32 {
+        let Some(Object::Library(library)) = self.objects.get(&id) else {
+            return 0;
+        };
+        let library = Library {
+            constants,
+            ..library.clone()
+        };
+        self.add(Object::Library(library))
     }
     pub fn library_function(&self, id: u32, index: usize) -> Option<(&str, u32)> {
         let Some(Object::Library(library)) = self.objects.get(&id) else {
@@ -939,6 +978,11 @@ impl Renderer {
             return Err("the shader library doesn't exist".to_string());
         };
         let entry = library.entries.get(index).ok_or("no such function")?;
+        if let Some(program) = &library.program {
+            return program
+                .translate(&entry.name, &library.constants, varyings)
+                .map_err(|e| format!("{}: {e}", entry.name));
+        }
         let module = bitcode::parse(&entry.code)?;
         translate::translate(&module, &entry.name, entry.stage, varyings)
             .map_err(|e| format!("{}: {e}", entry.name))
@@ -1751,6 +1795,8 @@ impl Renderer {
                     Dimension::D3 => gl::TEXTURE_3D,
                     Dimension::Cube => gl::TEXTURE_CUBE_MAP,
                     Dimension::CubeArray => gl::TEXTURE_CUBE_MAP_ARRAY_ARB,
+                    Dimension::D2Multisample => gl::TEXTURE_2D_MULTISAMPLE,
+                    Dimension::Buffer => gl::TEXTURE_BUFFER,
                 };
                 gl::BindTexture(
                     expected,

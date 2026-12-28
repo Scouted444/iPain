@@ -303,6 +303,13 @@ impl Cpu {
         unsafe { touchHLE_DynarmicWrapper_set_cpsr(self.dynarmic_wrapper, cpsr) }
     }
 
+    /// 64-bit mode only: set the memory that iOS keeps for the current thread.
+    pub fn set_thread_block(&mut self, address: u32) {
+        unsafe {
+            touchHLE_DynarmicWrapper_set_thread_block(self.dynarmic_wrapper, address.into())
+        }
+    }
+
     /// Swap the current state of the CPU (registers etc) with the state stored
     /// in the context object.
     pub fn swap_context(&mut self, context: &mut CpuContext) {

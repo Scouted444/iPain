@@ -194,6 +194,53 @@ fn _ipm_library(
         })
     })
 }
+/// Compile source code. This is allowed to take some time.
+fn _ipm_compile(
+    env: &mut Environment,
+    source: ConstPtr<u8>,
+    error: MutPtr<u8>,
+    error_size: u32,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let source = String::from_utf8_lossy(mem.cstr_at(source)).into_owned();
+        if let Ok(folder) = std::env::var("IPAIN_DUMP_SHADERS") {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            source.hash(&mut hasher);
+            let _ = std::fs::write(format!("{folder}/{:x}.metal", hasher.finish()), &source);
+        }
+        renderer.compile_library(&source).unwrap_or_else(|e| {
+            report_missing(format!("Metal shader source: {}", e));
+            write_string(mem, error, error_size, &format!("program_source:{e}"));
+            0
+        })
+    })
+}
+/// `values` consists of pairs of index and bits, and `names` of the names
+/// for the ones after that.
+fn _ipm_specialize(
+    env: &mut Environment,
+    library: u32,
+    values: ConstPtr<u32>,
+    count: u32,
+    names: ConstPtr<u8>,
+    named_values: ConstPtr<u32>,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let mut constants = super::msl::FunctionConstants::default();
+        for pair in read_words(mem, values, count * 2).chunks_exact(2) {
+            constants.by_index.insert(pair[0], pair[1]);
+        }
+        // Names are separated by newlines.
+        let names = String::from_utf8_lossy(mem.cstr_at(names)).into_owned();
+        for (i, name) in names.lines().enumerate() {
+            constants
+                .by_name
+                .insert(name.to_string(), mem.read(named_values + i as u32));
+        }
+        renderer.specialize_library(library, constants)
+    })
+}
 /// Get the name of a function in a library. Returns its `MTLFunctionType`, or 0
 /// if there are no more.
 fn _ipm_function(
@@ -279,6 +326,8 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(_ipm_download(_, _, _)),
     export_c_func!(_ipm_sampler(_)),
     export_c_func!(_ipm_library(_, _, _, _)),
+    export_c_func!(_ipm_compile(_, _, _)),
+    export_c_func!(_ipm_specialize(_, _, _, _, _)),
     export_c_func!(_ipm_function(_, _, _, _)),
     export_c_func!(_ipm_pipeline(_, _, _, _, _, _)),
     export_c_func!(_ipm_depth_stencil(_, _)),

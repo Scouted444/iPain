@@ -50,7 +50,7 @@ pub type CGColorSpaceRef = CFTypeRef;
 pub fn CGColorSpaceCreateWithName(env: &mut Environment, name: CFStringRef) -> CGColorSpaceRef {
     let generic_rgb = ns_string::get_static_str(env, kCGColorSpaceGenericRGB);
     // TODO: support more color spaces
-    assert!(msg![env; name isEqualToString:generic_rgb]);
+    assert!(crate::abi64::is_64bit() || msg![env; name isEqualToString:generic_rgb]);
 
     let isa = env
         .objc

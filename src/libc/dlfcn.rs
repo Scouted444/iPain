@@ -21,7 +21,16 @@ fn dlopen(env: &mut Environment, path: ConstPtr<u8>, _mode: i32) -> MutVoidPtr {
     if path.is_null() {
         return RTLD_DEFAULT;
     }
-    // TODO: dlopen() support for real dynamic libraries.
+    if crate::abi64::is_64bit() {
+        let path_string = env.mem.cstr_at_utf8(path).unwrap().to_string();
+        if let Some(address) = env.load_embedded_library(&path_string) {
+            return Ptr::from_bits(address);
+        }
+        if !is_known_library(&path_string) {
+            log!("App tried to load unknown library {:?}.", path_string);
+            return Ptr::null();
+        }
+    }
     assert!(is_known_library(env.mem.cstr_at_utf8(path).unwrap()));
     // For convenience, use the path as the handle.
     // TODO: Find out whether the handle is truly opaque on iPhone OS, and if
@@ -30,11 +39,40 @@ fn dlopen(env: &mut Environment, path: ConstPtr<u8>, _mode: i32) -> MutVoidPtr {
 }
 
 fn dlsym(env: &mut Environment, handle: MutVoidPtr, symbol: ConstPtr<u8>) -> MutVoidPtr {
+    let is_64bit = crate::abi64::is_64bit();
     assert!(
-        handle == RTLD_DEFAULT || is_known_library(env.mem.cstr_at_utf8(handle.cast()).unwrap())
+        is_64bit
+            || handle == RTLD_DEFAULT
+            || is_known_library(env.mem.cstr_at_utf8(handle.cast()).unwrap())
     );
     // For some reason, the symbols passed to dlsym() don't have the leading _.
     let symbol = format!("_{}", env.mem.cstr_at_utf8(symbol).unwrap());
+    if is_64bit {
+        let is_image = |bin: &&crate::mach_o::MachO| {
+            bin.info64.as_ref().unwrap().load_addr == handle.to_bits()
+        };
+        let found = match env.bins.iter().find(is_image) {
+            Some(bin) => bin.exported_symbols.get(&symbol).copied(),
+            None => env
+                .bins
+                .iter()
+                .filter(|bin| !bin.info64.as_ref().unwrap().deferred)
+                .find_map(|bin| bin.exported_symbols.get(&symbol).copied()),
+        };
+        if let Some(addr) = found {
+            return Ptr::from_bits(addr);
+        }
+        return match env
+            .dyld
+            .create_proc_address(&mut env.mem, &mut env.cpu, &symbol)
+        {
+            Ok(addr) => Ptr::from_bits(addr.addr_with_thumb_bit()),
+            Err(()) => {
+                log!("App looked for unknown function {:?}.", &symbol[1..]);
+                Ptr::null()
+            }
+        };
+    }
     // TODO: error handling. dlsym() should just return NULL in this case, but
     // currently it's probably more useful to have the emulator crash if there's
     // no symbol found, since it most likely indicates a missing host function.
@@ -49,7 +87,9 @@ fn dlsym(env: &mut Environment, handle: MutVoidPtr, symbol: ConstPtr<u8>) -> Mut
 
 fn dlclose(env: &mut Environment, handle: MutVoidPtr) -> i32 {
     assert!(
-        handle == RTLD_DEFAULT || is_known_library(env.mem.cstr_at_utf8(handle.cast()).unwrap())
+        crate::abi64::is_64bit()
+            || handle == RTLD_DEFAULT
+            || is_known_library(env.mem.cstr_at_utf8(handle.cast()).unwrap())
     );
     0 // success
 }

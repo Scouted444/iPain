@@ -26,6 +26,7 @@ pub const EBUSY: i32 = 16;
 pub const EEXIST: i32 = 17;
 pub const ENOTDIR: i32 = 20;
 pub const EISDIR: i32 = 21;
+pub const ENOMEM: i32 = 12;
 pub const EINVAL: i32 = 22;
 pub const ESPIPE: i32 = 29;
 pub const EROFS: i32 = 30;
@@ -120,6 +121,7 @@ fn strerror(env: &mut Environment, err_num: i32) -> ConstPtr<u8> {
             EEXIST => "File exists",
             ENOTDIR => "Not a directory",
             EISDIR => "Is a directory",
+            ENOMEM => "Cannot allocate memory",
             EINVAL => "Invalid argument",
             ESPIPE => "Illegal seek",
             EROFS => "Read-only file system",

@@ -222,6 +222,18 @@ pub const CLASSES: ClassExports = objc_classes! {
             let &NSLocaleHostObject { language_code, .. } = env.objc.borrow(this);
             language_code
         },
+        _ if crate::abi64::is_64bit() => {
+            // The app's locale is always like the American one otherwise
+            match key_str.trim_start_matches("NSLocale").trim_start_matches("kCFLocale").trim_end_matches("Key") {
+                "DecimalSeparator" => ns_string::get_static_str(env, "."),
+                "GroupingSeparator" => ns_string::get_static_str(env, ","),
+                "CurrencySymbol" => ns_string::get_static_str(env, "$"),
+                "CurrencyCode" => ns_string::get_static_str(env, "USD"),
+                "UsesMetricSystem" => crate::objc::msg_class![env; NSNumber numberWithBool:false],
+                "MeasurementSystem" => ns_string::get_static_str(env, "U.S."),
+                _ => nil,
+            }
+        }
         _ => unimplemented!()
     }
 }

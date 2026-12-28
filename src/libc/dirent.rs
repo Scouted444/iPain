@@ -122,6 +122,10 @@ pub(super) fn readdir(env: &mut Environment, dirp: MutPtr<DIR>) -> MutPtr<dirent
     }
 }
 
+fn rewinddir(env: &mut Environment, dirp: MutPtr<DIR>) {
+    env.mem.write(dirp, DIR { idx: 0 });
+}
+
 pub(super) fn closedir(env: &mut Environment, dirp: MutPtr<DIR>) -> i32 {
     // TODO: handle errno properly
     set_errno(env, 0);
@@ -187,5 +191,6 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(opendir(_)),
     export_c_func!(readdir(_)),
     export_c_func!(closedir(_)),
+    export_c_func!(rewinddir(_)),
     export_c_func!(scandir(_, _, _, _)),
 ];

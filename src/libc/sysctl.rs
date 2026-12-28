@@ -128,6 +128,29 @@ fn sysctl(
         newp,
         newlen
     );
+    if crate::abi64::is_64bit() {
+        let path: Vec<i32> = (0..name_len).map(|i| env.mem.read(name + i)).collect();
+        // KERN_PROC_PID. Apps use this to find out whether there's a debugger.
+        if path.starts_with(&[CTL_KERN, KERN_PROC, 1]) {
+            const SIZE: GuestUSize = 648;
+            if !oldp.is_null() {
+                let size = env.mem.read(oldlenp).0.min(SIZE);
+                env.mem.bytes_at_mut(oldp.cast(), size).fill(0);
+            }
+            env.mem.write(oldlenp, LongUInt(SIZE));
+            return 0;
+        }
+        let known = match path[..] {
+            [a, b] => INT_MAP.get(&SysCtlNamePath::Length2(a, b)).map(|x| x.0),
+            _ => None,
+        };
+        let Some(known) = known else {
+            log!("Warning: unknown sysctl parameter {:?}", path);
+            set_errno(env, ENOENT);
+            return -1;
+        };
+        return sysctl_64(env, known, oldp, oldlenp);
+    }
     match name_len {
         2 => {
             let (name0, name1) = (env.mem.read(name), env.mem.read(name + 1));
@@ -214,6 +237,10 @@ fn sysctlbyname(
         newp,
         newlen
     );
+    if crate::abi64::is_64bit() {
+        let name = name_str.to_string();
+        return sysctl_64(env, &name, oldp, oldlenp);
+    }
     if !STRING_MAP.contains_key(name_str) {
         log!("Warning: unknown sysctlbyname parameter {:?}", name_str);
         set_errno(env, ENOENT);
@@ -233,6 +260,77 @@ fn sysctlbyname(
         newp,
         newlen,
     )
+}
+
+/// The values here are the ones of an iPhone 8.
+fn sysctl_64(
+    env: &mut Environment,
+    name: &str,
+    oldp: MutVoidPtr,
+    oldlenp: MutPtr<LongUInt>,
+) -> i32 {
+    let text = |text: &str| [text.as_bytes(), b"\0"].concat();
+    let (int, long) = (|x: i32| x.to_le_bytes().to_vec(), |x: i64| x.to_le_bytes().to_vec());
+    let value = match name {
+        "hw.machine" => text(crate::modern::DEVICE_64),
+        "hw.model" => text("D20AP"),
+        "hw.ncpu" | "hw.physicalcpu" | "hw.logicalcpu" | "hw.activecpu" | "hw.availcpu"
+        | "hw.physicalcpu_max" | "hw.logicalcpu_max" => int(2),
+        "hw.cputype" => int(0x100000c),
+        "hw.cpusubtype" => int(2),
+        "hw.cpufamily" => int(0xe81e7ef6u32 as i32),
+        "hw.cpu64bit_capable" | "hw.optional.arm64" | "hw.optional.floatingpoint" => int(1),
+        "hw.optional.neon" | "hw.packages" | "hw.nperflevels" => int(1),
+        "hw.byteorder" => int(1234),
+        "hw.memsize" | "hw.physmem" => long(2 << 30),
+        "hw.usermem" => long(3 << 29),
+        "hw.pagesize" | "vm.pagesize" => long(16384),
+        "hw.cachelinesize" => long(64),
+        "hw.l1icachesize" | "hw.l1dcachesize" => long(32768),
+        "hw.l2cachesize" => long(8 << 20),
+        "hw.tbfrequency" => long(1_000_000_000),
+        "kern.ostype" => text("Darwin"),
+        "kern.osrelease" => text("21.0.0"),
+        "kern.osversion" => text("19A346"),
+        "kern.osproductversion" => text("15.0"),
+        "kern.osrevision" => int(199506),
+        "kern.hostname" => text("iPhone"),
+        "kern.version" => text("Darwin Kernel Version 21.0.0: root:xnu-8019/RELEASE_ARM64_T8015"),
+        "kern.argmax" => int(1 << 20),
+        "kern.maxfilesperproc" => int(10240),
+        "kern.secure_kernel" => int(1),
+        "kern.boottime" => {
+            let time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.as_secs() as i64);
+            [long(time - 3600), long(0)].concat()
+        }
+        _ => {
+            log_dbg!("Unknown sysctl parameter {:?}", name);
+            set_errno(env, ENOENT);
+            return -1;
+        }
+    };
+    let size = value.len() as GuestUSize;
+    if oldlenp.is_null() {
+        return 0;
+    }
+    if !oldp.is_null() {
+        // Integers can be read with either size.
+        let space = env.mem.read(oldlenp).0;
+        let mut value = value;
+        if space == 8 && size == 4 {
+            value.extend([0; 4]);
+        }
+        let size = space.min(value.len() as GuestUSize);
+        env.mem
+            .bytes_at_mut(oldp.cast(), size)
+            .copy_from_slice(&value[..size as usize]);
+        env.mem.write(oldlenp, LongUInt(size));
+        return 0;
+    }
+    env.mem.write(oldlenp, LongUInt(size));
+    0
 }
 
 fn sysctl_generic<F>(

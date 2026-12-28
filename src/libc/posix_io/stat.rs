@@ -119,6 +119,40 @@ fn fstat_inner(env: &mut Environment, fd: FileDescriptor, buf: MutPtr<stat>) -> 
         _ => unimplemented!(),
     }
 
+    if crate::abi64::is_64bit() {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        file.path.hash(&mut hasher);
+        stat.st_dev = 1;
+        // Must be different for each file
+        stat.st_ino = (hasher.finish() >> 16) | 1;
+        let is_directory = matches!(file.file, GuestFile::Directory);
+        stat.st_mode |= if is_directory { 0o755 } else { 0o644 };
+        stat.st_nlink = 1;
+        stat.st_uid = 501;
+        stat.st_gid = 501;
+        stat.st_blksize = 4096;
+        stat.st_blocks = (stat.st_size as u64).div_ceil(4096) * 8;
+        let modified = match &file.file {
+            GuestFile::File(file) => file.metadata().and_then(|data| data.modified()).ok(),
+            _ => None,
+        };
+        // Everything that came with the app gets the same date.
+        let time = modified
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(1_600_000_000, |time| time.as_secs());
+        let time = |stamp: &mut timespec| stamp.tv_sec = time as _;
+        let (mut a, mut b, mut c, mut d) = Default::default();
+        time(&mut a);
+        time(&mut b);
+        time(&mut c);
+        time(&mut d);
+        stat.st_atimespec = a;
+        stat.st_mtimespec = b;
+        stat.st_ctimespec = c;
+        stat.st_birthtimespec = d;
+    }
+
     env.mem.write(buf, stat);
 
     0 // success

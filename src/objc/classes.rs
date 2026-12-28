@@ -131,7 +131,7 @@ struct category_t {
     class: Class,
     instance_methods: ConstPtr<method_list_t>,
     class_methods: ConstPtr<method_list_t>,
-    _protocols: ConstVoidPtr,     // protocol list (TODO)
+    protocols: ConstVoidPtr,
     _property_list: ConstVoidPtr, // property list (TODO)
 }
 unsafe impl SafeRead for category_t {}
@@ -913,6 +913,9 @@ impl ObjC {
             let name = mem.cstr_at_utf8(data.name).unwrap();
             let class = data.class;
             let metaclass = Self::read_isa(class, mem);
+            if is_64bit() {
+                super::runtime::add_category_protocols(self, mem, class, data.protocols);
+            }
 
             for (class, methods) in [
                 (class, data.instance_methods),
@@ -1030,6 +1033,9 @@ impl ObjC {
 }
 
 pub(super) fn objc_getClass(env: &mut Environment, name: ConstPtr<u8>) -> id {
+    if is_64bit() {
+        return super::runtime::objc_lookUpClass(env, name);
+    }
     let name_str = env.mem.cstr_at_utf8(name).unwrap();
     env.objc
         .get_class(name_str, false, &env.mem)
@@ -1057,6 +1063,11 @@ pub(super) fn class_getProperty(
     cls: Class,
     name: ConstPtr<u8>,
 ) -> objc_property_t {
+    if is_64bit() {
+        return super::runtime::class_getProperty(env, cls, name)
+            .cast()
+            .cast_mut();
+    }
     if cls == nil {
         return Ptr::null();
     }
@@ -1085,6 +1096,12 @@ pub(super) fn class_replaceMethod(
     imp: IMP,
     types: ConstPtr<u8>,
 ) -> IMP {
+    if is_64bit() {
+        let IMP::Guest(imp) = imp else { unreachable!() };
+        return IMP::Guest(super::runtime::class_replaceMethod(
+            env, cls, name, imp, types,
+        ));
+    }
     // TODO: avoid unnecessary copy of types
     let types_copy = strdup(env, types).cast_const();
     let &mut ClassHostObject {
@@ -1118,6 +1135,11 @@ pub(super) fn class_replaceMethod(
 }
 
 pub(super) fn class_getMethodImplementation(env: &mut Environment, cls: Class, name: SEL) -> IMP {
+    if is_64bit() {
+        return IMP::Guest(super::runtime::class_getMethodImplementation(
+            env, cls, name,
+        ));
+    }
     if cls == nil {
         return IMP::guest_null();
     }

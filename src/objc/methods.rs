@@ -57,7 +57,7 @@ impl GuestArg for IMP {
     }
     fn to_regs(self, regs: &mut [u32]) {
         match self {
-            IMP::Guest(guest_imp) => guest_imp.to_regs(regs),
+            IMP::Guest(guest_imp) => GuestArg::to_regs(guest_imp, regs),
             IMP::Host(_) => unimplemented!(),
         }
     }
@@ -68,7 +68,7 @@ impl GuestRet for IMP {
     }
     fn to_regs(self, regs: &mut [u32]) {
         match self {
-            IMP::Guest(guest_imp) => guest_imp.to_regs(regs),
+            IMP::Guest(guest_imp) => GuestArg::to_regs(guest_imp, regs),
             IMP::Host(_) => unimplemented!(),
         }
     }

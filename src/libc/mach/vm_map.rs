@@ -33,6 +33,28 @@ pub fn vm_allocate(
     size: mach_vm_size_t,
     flags: i32,
 ) -> kern_return_t {
+    if crate::abi64::is_64bit() {
+        let address_ptr: MutPtr<crate::abi64::LongUInt> = address_ptr.cast();
+        let page_size = crate::abi64::page_size();
+        let result = if flags & VM_FLAGS_ANYWHERE == 0 {
+            let address = env.mem.read(address_ptr).0;
+            if flags & 0x4000 != 0 {
+                // VM_FLAGS_OVERWRITE
+                env.mem.vm_free(Ptr::from_bits(address), size);
+            }
+            env.mem.vm_alloc(Some(address), size)
+        } else {
+            env.mem.vm_alloc_aligned(size, page_size)
+        };
+        return match result {
+            Ok(ptr) => {
+                env.mem
+                    .write(address_ptr, crate::abi64::LongUInt(ptr.to_bits()));
+                KERN_SUCCESS
+            }
+            Err(_) => 3, // KERN_NO_SPACE
+        };
+    }
     assert_eq!(target_task, MACH_TASK_SELF);
     // TODO: support more flags, this list is not complete
     assert_eq!(flags & !VM_FLAGS_ANYWHERE, 0);
@@ -58,6 +80,10 @@ fn vm_deallocate(
     address: mach_vm_address_t,
     size: mach_vm_size_t,
 ) -> kern_return_t {
+    if crate::abi64::is_64bit() {
+        env.mem.vm_free(Ptr::from_bits(address), size);
+        return KERN_SUCCESS;
+    }
     assert_eq!(target_task, MACH_TASK_SELF);
 
     assert_eq!(

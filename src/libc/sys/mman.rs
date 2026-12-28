@@ -11,6 +11,7 @@ use crate::export_c_func;
 use crate::libc::errno::{set_errno, EINVAL, ENOTSUP};
 use crate::libc::posix_io;
 use crate::libc::posix_io::{off_t, FileDescriptor, SEEK_SET};
+use crate::abi64::LongValue;
 use crate::mem::VMAllocError;
 use crate::mem::{ConstPtr, GuestUSize, MutVoidPtr, PAGE_SIZE_ALIGN_MASK};
 use std::collections::HashMap;
@@ -36,7 +37,7 @@ fn mmap(
     flags: i32,
     fd: FileDescriptor,
     offset: off_t,
-) -> MutVoidPtr {
+) -> LongValue {
     // TODO: handle errno properly
     set_errno(env, 0);
 
@@ -49,6 +50,10 @@ fn mmap(
         fd,
         offset
     );
+
+    if crate::abi64::is_64bit() {
+        return mmap_64(env, addr, len, flags, fd, offset);
+    }
 
     assert_eq!(offset, 0);
     let ptr = if addr.is_null() {
@@ -79,7 +84,57 @@ fn mmap(
     assert!(!env.libc_state.mman.mmap_allocations.contains_key(&ptr));
     env.libc_state.mman.mmap_allocations.insert(ptr, len);
 
-    ptr
+    LongValue(ptr.to_bits().into())
+}
+
+const MAP_FAILED: LongValue = LongValue(-1);
+
+fn mmap_64(
+    env: &mut Environment,
+    addr: MutVoidPtr,
+    len: GuestUSize,
+    flags: i32,
+    fd: FileDescriptor,
+    offset: off_t,
+) -> LongValue {
+    // The upper half of the size isn't available here, but that much memory
+    // couldn't be allocated anyway, so apps shouldn't ask for it.
+    let page_size = crate::abi64::page_size();
+    if len == 0 {
+        set_errno(env, EINVAL);
+        return MAP_FAILED;
+    }
+    let size = len.next_multiple_of(page_size);
+    let address = addr.to_bits();
+    let ptr = if !addr.is_null() && flags & MAP_FIXED != 0 {
+        // Replaces whatever was there before.
+        env.mem.vm_free(addr, size);
+        env.mem.vm_alloc(Some(address), size)
+    } else if !addr.is_null() && address.is_multiple_of(page_size) {
+        match env.mem.vm_alloc(Some(address), size) {
+            Ok(ptr) => Ok(ptr),
+            Err(_) => env.mem.vm_alloc_aligned(size, page_size),
+        }
+    } else {
+        env.mem.vm_alloc_aligned(size, page_size)
+    };
+    let Ok(ptr) = ptr else {
+        log!("Warning: not enough memory for mmap of {:#x} bytes", size);
+        set_errno(env, crate::libc::errno::ENOMEM);
+        return MAP_FAILED;
+    };
+    if flags & MAP_ANON == 0 {
+        // Everything after the end of the file is zero.
+        let old = posix_io::lseek(env, fd, 0, posix_io::SEEK_CUR);
+        posix_io::lseek(env, fd, offset, SEEK_SET);
+        let read = posix_io::read(env, fd, ptr, len);
+        posix_io::lseek(env, fd, old, SEEK_SET);
+        if read < 0 {
+            env.mem.vm_free(ptr, size);
+            return MAP_FAILED;
+        }
+    }
+    LongValue(ptr.to_bits().into())
 }
 
 fn munmap(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize) -> i32 {
@@ -94,6 +149,10 @@ fn munmap(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize) -> i32 {
         log!("Warning: munmap({:?}, {}) failed, returning -1", addr, len);
         return -1;
     }
+    if crate::abi64::is_64bit() {
+        env.mem.vm_free(addr, len);
+        return 0;
+    }
     assert_eq!(
         *env.libc_state.mman.mmap_allocations.get(&addr).unwrap(),
         len
@@ -104,6 +163,9 @@ fn munmap(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize) -> i32 {
 }
 
 fn madvise(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize, advice: i32) -> i32 {
+    if crate::abi64::is_64bit() {
+        return 0;
+    }
     log!("TODO: madvise({:?}, {}, {}) -> -1", addr, len, advice);
     set_errno(env, ENOTSUP);
     -1
@@ -121,6 +183,9 @@ fn shm_open(env: &mut Environment, name: ConstPtr<u8>, oflag: i32, _dots: DotDot
 }
 
 fn mprotect(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize, prot: i32) -> i32 {
+    if crate::abi64::is_64bit() {
+        return 0;
+    }
     log!("TODO: mprotect({:?}, {}, {}) -> -1", addr, len, prot);
     set_errno(env, ENOTSUP);
     -1

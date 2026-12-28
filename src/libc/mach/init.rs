@@ -10,7 +10,7 @@
 use crate::dyld::{export_c_func, ConstantExports, FunctionExports, HostConstant};
 use crate::environment::Environment;
 use crate::libc::mach::port::mach_port_t;
-use crate::mem::PAGE_SIZE;
+
 
 // Unique mock value so we can assert against itself
 pub const MACH_TASK_SELF: mach_port_t = 0x7461736b;
@@ -38,7 +38,7 @@ pub const CONSTANTS: ConstantExports = &[
     ),
     (
         "_vm_page_size",
-        HostConstant::Custom(|env| env.mem.alloc_and_write(PAGE_SIZE).cast_void().cast_const()),
+        HostConstant::Custom(|env| env.mem.alloc_and_write(u64::from(crate::abi64::page_size())).cast_void().cast_const()),
     ),
 ];
 

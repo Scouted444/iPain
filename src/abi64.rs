@@ -52,6 +52,15 @@ pub fn ptr_size() -> GuestUSize {
     }
 }
 
+/// Page size of iOS for the current app. The emulator's own one is smaller.
+pub fn page_size() -> GuestUSize {
+    if is_64bit() {
+        16384
+    } else {
+        crate::mem::PAGE_SIZE
+    }
+}
+
 /// Describes how the layout of a type changes in 64-bit apps.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Layout {

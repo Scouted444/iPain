@@ -18,6 +18,8 @@ void _ipm_upload(uint32_t texture, const uint32_t *args, const void *bytes);
 void _ipm_download(uint32_t texture, const uint32_t *args, void *bytes);
 uint32_t _ipm_sampler(const uint32_t *args);
 uint32_t _ipm_library(const void *data, uint32_t size, char *error, uint32_t error_size);
+uint32_t _ipm_compile(const char *source, char *error, uint32_t error_size);
+uint32_t _ipm_specialize(uint32_t library, const uint32_t *values, uint32_t count, const char *names, const uint32_t *named);
 uint32_t _ipm_function(uint32_t library, uint32_t index, char *name, uint32_t name_size);
 uint32_t _ipm_pipeline(const uint32_t *vertex, const uint32_t *fragment, const uint32_t *settings, uint32_t count, char *error, uint32_t error_size);
 uint32_t _ipm_depth_stencil(const uint32_t *settings, uint32_t count);
@@ -133,9 +135,16 @@ COPY(c->_colorAttachments = [_colorAttachments copy]; c->_depth = [_depth copy];
 @end
 @interface MTLFunctionConstantValues : NSObject
 @end
-@implementation MTLFunctionConstantValues
-- (void)setConstantValue:(const void *)v type:(NSUInteger)t atIndex:(NSUInteger)i {} - (void)setConstantValue:(const void *)v type:(NSUInteger)t withName:(NSString *)n {} - (void)setConstantValues:(const void *)v type:(NSUInteger)t withRange:(NSRange)r {} - (void)reset {}
-- (id)copyWithZone:(void *)z { return self; }
+@implementation MTLFunctionConstantValues { @public NSMutableDictionary *_indexes, *_names; }
+- (instancetype)init { if ((self = [super init])) [self reset]; return self; } - (void)reset { _indexes = [NSMutableDictionary dictionary]; _names = [NSMutableDictionary dictionary]; }
+/// Sizes and values of MTLDataType: 3 and up are float, 16 half, 29 int, 33 uint, 37 short, 41 ushort, 45 char, 49 uchar, 53 bool. Only single numbers work.
+static long long constant(const void *v, NSUInteger t, NSUInteger i) {
+	if (t >= 53) return ((const uint8_t *)v)[i] != 0; if (t >= 49) return ((const uint8_t *)v)[i]; if (t >= 45) return ((const int8_t *)v)[i]; if (t >= 41) return ((const uint16_t *)v)[i]; if (t >= 37) return ((const short *)v)[i];
+	if (t >= 16 && t < 29) { unsigned h = ((const uint16_t *)v)[i], x = h >> 10 & 31, m = h & 1023; float f = x ? (1 + m / 1024.f) * (x > 15 ? (float)(1 << (x - 15)) : 1.f / (1 << (15 - x))) : m / 16777216.f; return bits(h >> 15 ? -f : f); }
+	return ((const uint32_t *)v)[i];
+}
+- (void)setConstantValue:(const void *)v type:(NSUInteger)t atIndex:(NSUInteger)i { _indexes[@(i)] = @(constant(v, t, 0)); } - (void)setConstantValue:(const void *)v type:(NSUInteger)t withName:(NSString *)n { _names[n] = @(constant(v, t, 0)); } - (void)setConstantValues:(const void *)v type:(NSUInteger)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) _indexes[@(r.location + i)] = @(constant(v, t, i)); }
+- (id)copyWithZone:(void *)z { MTLFunctionConstantValues *c = [MTLFunctionConstantValues new]; for (id k in _indexes) c->_indexes[k] = _indexes[k]; for (id k in _names) c->_names[k] = _names[k]; return c; }
 @end
 @interface MTLHeapDescriptor : NSObject
 @property NSUInteger size, storageMode, cpuCacheMode, hazardTrackingMode, resourceOptions, type;
@@ -179,12 +188,20 @@ COPY(c->_colorAttachments = [_colorAttachments copy]; c->_depth = [_depth copy];
 // Of pipelines
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 512; } - (NSUInteger)threadExecutionWidth { return 32; }
 @end
+/// Memory that an app manages by itself. Resources get their own memory here.
+@interface IPHeap : IPMetalObject { @public NSUInteger _size, _used, _storage, _type; }
+@end
 /// Fences and events. Everything happens in order, so these never have to wait.
 @interface IPEvent : IPMetalObject
 @property uint64_t signaledValue;
 @end
 @implementation IPEvent
 - (void)notifyListener:(id)l atValue:(uint64_t)v block:(void (^)(id, uint64_t))b { if (_signaledValue >= v) b(self, v); }
+@end
+@implementation IPHeap
+- (NSUInteger)size { return _size; } - (NSUInteger)usedSize { return _used; } - (NSUInteger)currentAllocatedSize { return _size; } - (NSUInteger)storageMode { return _storage; } - (NSUInteger)type { return _type; } - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)a { return _size > _used ? _size - _used : 0; }
+- (id)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o { return [[IPDevice shared] newBufferWithLength:l options:o]; } - (id)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o offset:(NSUInteger)f { return [self newBufferWithLength:l options:o]; }
+- (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d { return [[IPDevice shared] newTextureWithDescriptor:d]; } - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)f { return [self newTextureWithDescriptor:d]; }
 @end
 @implementation IPBuffer
 - (void)dealloc { if (_deallocator) _deallocator(_contents, _length); else if (_owned) free(_contents); }
@@ -237,9 +254,13 @@ COPY(c->_colorAttachments = [_colorAttachments copy]; c->_depth = [_depth copy];
 	IPFunction *res = [IPFunction new]; res->_index = found->_index; res->_kind = found->_kind; res->_name = found->_name; res->_library = self; return res;
 }
 - (id)newFunctionWithName:(NSString *)n constantValues:(id)v error:(NSError **)e {
-	_ipm_missing("shaders with function constants");
-	id function = [self newFunctionWithName:n];
-	if (!function && e) *e = IPMetalError(@"MTLLibraryErrorDomain", "function not found");
+	IPFunction *function = (IPFunction *)[self newFunctionWithName:n];
+	if (!function) { if (e) *e = IPMetalError(@"MTLLibraryErrorDomain", "function not found"); return nil; } if (e) *e = nil;
+	if (!v) return function;
+	MTLFunctionConstantValues *values = v; NSUInteger count = values->_indexes.count, i = 0; uint32_t pairs[count * 2 + 2], named[values->_names.count + 1]; NSMutableString *names = [NSMutableString string];
+	for (NSNumber *k in values->_indexes) { pairs[i++] = k.integerValue; pairs[i++] = [values->_indexes[k] longLongValue]; } i = 0;
+	for (NSString *k in values->_names) { [names appendString:k]; [names appendString:@"\n"]; named[i++] = [values->_names[k] longLongValue]; }
+	IPLibrary *library = [IPLibrary new]; library->_handle = _ipm_specialize(_handle, pairs, count, names.UTF8String, named); function->_library = library;
 	return function;
 }
 - (void)newFunctionWithName:(NSString *)n constantValues:(id)v completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id f = [self newFunctionWithName:n constantValues:v error:&e]; b(f, e); }
@@ -421,9 +442,10 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 - (NSString *)name { return @"iPain GPU"; } - (uint64_t)registryID { return 1; } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { return YES; } - (uint64_t)recommendedMaxWorkingSetSize { return 1ull << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxBufferLength { return 1ul << 28; } - (NSUInteger)maxThreadgroupMemoryLength { return 16384; } - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(512, 512, 512); } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 0; } - (NSUInteger)maxArgumentBufferSamplerCount { return 16; } - (BOOL)areProgrammableSamplePositionsSupported { return NO; } - (BOOL)areRasterOrderGroupsSupported { return NO; } - (BOOL)supportsShaderBarycentricCoordinates { return NO; } - (BOOL)supportsRaytracing { return NO; } - (BOOL)supportsDynamicLibraries { return NO; } - (BOOL)supportsFunctionPointers { return NO; } - (BOOL)supportsQueryTextureLOD { return NO; } - (BOOL)supports32BitFloatFiltering { return YES; } - (BOOL)supports32BitMSAA { return YES; } - (BOOL)supportsPullModelInterpolation { return NO; } - (BOOL)supportsBCTextureCompression { return YES; } - (NSArray *)counterSets { return nil; }
 // What an iPhone 5s to 6s can do. Apps then avoid things that aren't supported here.
 - (BOOL)supportsFeatureSet:(NSUInteger)s { return s <= 1 || s == 2 || s == 3; } - (BOOL)supportsFamily:(NSInteger)f { return f == 1001 || f == 3001; } - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 2 || c == 4; } - (BOOL)supportsVertexAmplificationCount:(NSUInteger)c { return c == 1; } - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)c { return NO; }
+- (BOOL)supportsCounterSampling:(NSUInteger)p { return NO; } - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)l options:(NSUInteger)o { return (MTLSizeAndAlign){(l + 255) & ~255ul, 256}; } - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d { NSUInteger s = d.width * d.height * MAX(d.depth, 1ul) * MAX(d.arrayLength, 1ul) * MAX(d.sampleCount, 1ul) * 16; return (MTLSizeAndAlign){(s * 4 / 3 + 65535) & ~65535ul, 65536}; } - (void)sampleTimestamps:(uint64_t *)c gpuTimestamp:(uint64_t *)g { *c = *g = (uint64_t)(CACurrentMediaTime() * 1e9); }
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (void)getDefaultSamplePositions:(void *)p count:(NSUInteger)c {}
 
-- (id<MTLCommandQueue>)newCommandQueue { return [IPCommandQueue new]; } - (id)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)c { return [IPCommandQueue new]; } - (id)newFence { return [IPEvent new]; } - (id)newEvent { return [IPEvent new]; } - (id)newSharedEvent { return [IPEvent new]; } - (id)newHeapWithDescriptor:(id)d { _ipm_missing("heaps"); return nil; }
+- (id<MTLCommandQueue>)newCommandQueue { return [IPCommandQueue new]; } - (id)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)c { return [IPCommandQueue new]; } - (id)newFence { return [IPEvent new]; } - (id)newEvent { return [IPEvent new]; } - (id)newSharedEvent { return [IPEvent new]; } - (id)newHeapWithDescriptor:(MTLHeapDescriptor *)d { IPHeap *h = [IPHeap new]; h->_size = d.size; h->_storage = d.storageMode; h->_type = d.type; return h; }
 
 static IPBuffer *makeBuffer(void *contents, NSUInteger length) { IPBuffer *b = [IPBuffer new]; b->_contents = contents; b->_length = length; b->_handle = _ipm_buffer(contents, length); return b; }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o { if (!l) return nil; void *p = calloc(1, l); IPBuffer *b = makeBuffer(p, l); b->_owned = YES; return b; }
@@ -466,7 +488,12 @@ size_t dispatch_data_get_size(id data); id dispatch_data_create_map(id data, con
 	const void *bytes = NULL; size_t size = 0; id map = dispatch_data_create_map(d, &bytes, &size);
 	id res = [self library:bytes length:size error:e]; map = nil; return res;
 }
-- (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e { _ipm_missing("shaders that the app compiles while it's running"); if (e) *e = IPMetalError(@"MTLLibraryErrorDomain", "iPain doesn't have a Metal compiler"); return nil; }
+- (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e {
+	NSMutableString *all = [NSMutableString string]; NSDictionary *macros = [o preprocessorMacros]; for (id k in [macros allKeys]) [all appendFormat:@"#define %@ %@\n", k, macros[k]]; if (macros.count) { [all appendString:s]; s = all; }
+	char message[1024] = "no source code"; uint32_t handle = s ? _ipm_compile(s.UTF8String, message, sizeof message) : 0;
+	if (!handle) { if (e) *e = IPMetalError(@"MTLLibraryErrorDomain", message); return nil; } if (e) *e = nil;
+	IPLibrary *library = [IPLibrary new]; library->_handle = handle; return library;
+}
 - (void)newLibraryWithSource:(NSString *)s options:(id)o completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id l = [self newLibraryWithSource:s options:o error:&e]; b(l, e); }
 
 // Pipelines
@@ -516,6 +543,7 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) { return [IPDevice shared]; }
 @implementation CAMetalLayer { CGSize _size; NSMutableArray *_textures; NSUInteger _next; }
 @synthesize device = _device, pixelFormat = _pixelFormat, maximumDrawableCount = _maximumDrawableCount, framebufferOnly = _framebufferOnly, presentsWithTransaction = _presentsWithTransaction, allowsNextDrawableTimeout = _allowsNextDrawableTimeout, wantsExtendedDynamicRangeContent = _wantsExtendedDynamicRangeContent, colorspace = _colorspace;
 - (instancetype)init { if ((self = [super init])) { _pixelFormat = MTLPixelFormatBGRA8Unorm; _maximumDrawableCount = 3; _framebufferOnly = _allowsNextDrawableTimeout = YES; self.opaque = YES; } return self; }
+- (void)setDrawsAsynchronously:(BOOL)b {} - (BOOL)drawsAsynchronously { return NO; } - (BOOL)displaySyncEnabled { return YES; }
 - (id)preferredDevice { return [IPDevice shared]; }
 - (CGSize)drawableSize { if (_size.width > 0) return _size; CGSize s = self.bounds.size; CGFloat scale = self.contentsScale; return CGSizeMake(s.width * scale, s.height * scale); }
 - (void)setDrawableSize:(CGSize)s { _size = s; }

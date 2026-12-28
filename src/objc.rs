@@ -30,6 +30,7 @@ mod messages;
 mod methods;
 mod objects;
 mod properties;
+pub mod runtime;
 mod selectors;
 mod synchronization;
 
@@ -92,6 +93,7 @@ pub struct ObjC {
 
     /// ARC state (weak references etc).
     arc: arc::State,
+    runtime: runtime::State,
     /// Cache for `class_getName()`.
     class_name_cstrs: HashMap<String, crate::mem::ConstPtr<u8>>,
 }
@@ -106,6 +108,7 @@ impl ObjC {
             initializer_threads: HashMap::new(),
             message_type_info: None,
             arc: Default::default(),
+            runtime: Default::default(),
             class_name_cstrs: HashMap::new(),
         }
     }
@@ -116,7 +119,7 @@ pub const DYLIB: HostDylib = HostDylib {
     aliases: &["/usr/lib/libobjc.dylib"],
     class_exports: &[blocks::CLASSES],
     constant_exports: &[CONSTANTS],
-    function_exports: &[FUNCTIONS, arc::FUNCTIONS, blocks::FUNCTIONS],
+    function_exports: &[FUNCTIONS, runtime::FUNCTIONS, arc::FUNCTIONS, blocks::FUNCTIONS],
 };
 
 const CONSTANTS: ConstantExports = &[

@@ -476,6 +476,33 @@ impl HeapAllocator {
         Some(alloc)
     }
 
+    /// For `posix_memalign` and the like. As with [Self::valloc], everything gets
+    /// its own pages.
+    pub fn alloc_aligned(
+        &mut self,
+        vm: &mut VMAllocator,
+        size: GuestUSize,
+        alignment: GuestUSize,
+    ) -> Option<Chunk> {
+        let size = size.max(1).next_multiple_of(PAGE_SIZE);
+        if alignment <= PAGE_SIZE {
+            return self.valloc(vm, size);
+        }
+        // Allocate too much, then return what's not needed.
+        let whole = vm.allocate(None, size.checked_add(alignment)?).ok()?;
+        let base = whole.base.next_multiple_of(alignment);
+        let end = whole.base + whole.size.get();
+        if base > whole.base {
+            vm.deallocate(whole.base, base - whole.base);
+        }
+        if end > base + size {
+            vm.deallocate(base + size, end - (base + size));
+        }
+        let alloc = Chunk::new(base, size);
+        self.external_chunks.insert(alloc);
+        Some(alloc)
+    }
+
     fn align(size: GuestUSize, align: GuestUSize) -> GuestUSize {
         if !size.is_multiple_of(align) {
             size + align - (size % align)

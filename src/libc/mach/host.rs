@@ -67,6 +67,13 @@ fn host_page_size(
     out_page_size: MutPtr<vm_size_t>,
 ) -> kern_return_t {
     assert_eq!(host, MACH_HOST_SELF);
+    if crate::abi64::is_64bit() {
+        env.mem.write(
+            out_page_size.cast(),
+            crate::abi64::LongUInt(crate::abi64::page_size()),
+        );
+        return KERN_SUCCESS;
+    }
     env.mem.write(out_page_size, PAGE_SIZE);
     KERN_SUCCESS
 }

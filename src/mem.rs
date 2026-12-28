@@ -611,10 +611,50 @@ impl Mem {
         let ptr = Ptr::from_bits(allocation.base);
 
         // VM allocations are always 0 initialized.
-        // TODO: Can this be done with vm_advise/equivalents
-        self.bytes_at_mut(ptr.cast(), allocation.size.get()).fill(0);
+        self.zero_pages(ptr, allocation.size.get());
 
         Ok(ptr)
+    }
+
+    /// Version of [Self::vm_alloc] with a bigger alignment.
+    pub fn vm_alloc_aligned(
+        &mut self,
+        size: GuestUSize,
+        alignment: GuestUSize,
+    ) -> Result<MutVoidPtr, VMAllocError> {
+        let size = size.next_multiple_of(alignment);
+        let total = size
+            .checked_add(alignment)
+            .ok_or(VMAllocError::NoSpace)?;
+        let allocation = self.vm_allocator.allocate(None, total)?;
+        let base = allocation.base.next_multiple_of(alignment);
+        let (before, after) = (base - allocation.base, alignment - (base - allocation.base));
+        if before != 0 {
+            self.vm_allocator.deallocate(allocation.base, before);
+        }
+        if after != 0 {
+            self.vm_allocator.deallocate(base + size, after);
+        }
+        let ptr = Ptr::from_bits(base);
+        self.zero_pages(ptr, size);
+        Ok(ptr)
+    }
+
+    /// Fill memory with zeroes, but don't touch pages that already are. Apps
+    /// reserve lots of memory that they never use, and it shouldn't use up any
+    /// memory of the host either.
+    pub fn zero_pages(&mut self, ptr: MutVoidPtr, size: GuestUSize) {
+        let bytes = self.bytes_at_mut(ptr.cast(), size);
+        for page in bytes.chunks_mut(PAGE_SIZE as usize) {
+            // SAFETY: any bytes are valid integers
+            let (start, middle, end) = unsafe { page.align_to::<u128>() };
+            if start.iter().any(|&x| x != 0)
+                || middle.iter().any(|&x| x != 0)
+                || end.iter().any(|&x| x != 0)
+            {
+                page.fill(0);
+            }
+        }
     }
 
     /// Allocate `size` bytes initialized to 0.
@@ -622,6 +662,18 @@ impl Mem {
         let ptr = self.alloc(size);
         self.bytes_at_mut(ptr.cast(), size).fill(0);
         ptr
+    }
+
+    /// Allocate memory whose address is a multiple of `alignment`.
+    pub fn alloc_aligned(&mut self, size: GuestUSize, alignment: GuestUSize) -> MutVoidPtr {
+        if alignment <= allocator::MIN_CHUNK_SIZE {
+            return self.alloc(size);
+        }
+        let (vm, heap) = self.allocators_mut(None);
+        let Some(alloc) = heap.alloc_aligned(vm, size, alignment) else {
+            panic!("Could not find large enough chunk to allocate {size:#x} bytes");
+        };
+        Ptr::from_bits(alloc.base)
     }
 
     pub fn valloc(&mut self, size: GuestUSize) -> MutVoidPtr {
@@ -715,9 +767,7 @@ impl Mem {
     pub fn vm_free(&mut self, ptr: MutVoidPtr, size: GuestUSize) {
         let freed = self.vm_allocator.deallocate(ptr.to_bits(), size);
         // VM allocations are always 0 initialized.
-        // TODO: Can this be done with vm_advise/equivalents
-        self.bytes_at_mut(Ptr::from_bits(freed.base), freed.size.get())
-            .fill(0);
+        self.zero_pages(Ptr::from_bits(freed.base), freed.size.get());
     }
 
     /// Allocate memory large enough for a value of type `T` and write the value

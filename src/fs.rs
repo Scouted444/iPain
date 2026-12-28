@@ -675,7 +675,34 @@ impl Fs {
             }
         }
 
+        // Game engines read font files directly.
+        let mut fonts = FsNode::dir();
+        for family in ["Sans", "Serif", "Mono"] {
+            for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+                let name = format!("Liberation{family}-{style}.ttf");
+                let path = format!("{}/{name}", paths::FONTS_DIR);
+                if paths::ResourceFile::open(&path).is_ok() {
+                    fonts = fonts.with_child(&name, FsNode::resource_file(path));
+                }
+            }
+        }
+        // Some apps look at whether a framework exists.
+        let mut frameworks = FsNode::dir();
+        for name in [
+            "Accelerate", "AudioToolbox", "AVFoundation", "CFNetwork", "CoreAudio",
+            "CoreFoundation", "CoreGraphics", "CoreMedia", "CoreMotion", "CoreText",
+            "CoreVideo", "Foundation", "GameController", "Metal", "MetalKit", "OpenAL",
+            "OpenGLES", "QuartzCore", "Security", "SystemConfiguration", "UIKit",
+        ] {
+            frameworks = frameworks.with_child(&format!("{name}.framework"), FsNode::dir());
+        }
+        let library = FsNode::dir()
+            .with_child("Fonts", fonts)
+            .with_child("Frameworks", frameworks);
+        let system = FsNode::dir().with_child("Library", library);
+
         let root = FsNode::dir()
+            .with_child("System", system)
             .with_child(
                 "var",
                 FsNode::dir().with_child(
@@ -712,6 +739,12 @@ impl Fs {
 
     /// Get the absolute path of the current working directory. The resulting
     /// path may be invalid if the directory was moved or deleted.
+    /// Path without `..` and so on, starting at the root.
+    pub fn absolute_path(&self, path: &GuestPath) -> String {
+        let components = resolve_path(path, Some(self.working_directory()));
+        format!("/{}", components.join("/"))
+    }
+
     pub fn working_directory(&self) -> &GuestPath {
         &self.working_directory
     }

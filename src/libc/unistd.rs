@@ -153,7 +153,7 @@ fn gethostname(env: &mut Environment, name: MutPtr<u8>, namelen: GuestUSize) -> 
 }
 
 fn getpagesize(_env: &mut Environment) -> i32 {
-    PAGE_SIZE.try_into().unwrap()
+    crate::abi64::page_size().try_into().unwrap()
 }
 
 fn readlink(
@@ -183,7 +183,13 @@ fn getdtablesize(_env: &mut Environment) -> i32 {
 
 fn sysconf(_env: &mut Environment, name: i32) -> i32 {
     match name {
-        _SC_PAGESIZE => PAGE_SIZE.try_into().unwrap(),
+        _SC_PAGESIZE => crate::abi64::page_size().try_into().unwrap(),
+        3 if crate::abi64::is_64bit() => 100,      // _SC_CLK_TCK
+        5 if crate::abi64::is_64bit() => 256,      // _SC_OPEN_MAX
+        57 | 58 if crate::abi64::is_64bit() => 2, // _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
+        71 => 4096,    // _SC_GETPW_R_SIZE_MAX
+        200 => 131072, // _SC_PHYS_PAGES
+        _ if crate::abi64::is_64bit() => -1,
         _SC_NPROCESSORS_ONLN => 1,
         _ => unimplemented!("TODO: sysconf(name: {})", name),
     }
