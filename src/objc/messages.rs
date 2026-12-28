@@ -189,6 +189,72 @@ fn find_other_receiver(env: &mut Environment, receiver: id, selector: SEL) -> id
     }
 }
 
+/// The class that a method comes from, unless that's only [NSObject].
+fn has_own_method(env: &mut Environment, class: Class, name: &str) -> Option<SEL> {
+    let selector = env
+        .objc
+        .register_host_selector(name.to_string(), &mut env.mem);
+    let base = env.objc.get_known_class("NSObject", &mut env.mem);
+    let base_metaclass = ObjC::read_isa(base, &env.mem);
+    let mut class = class;
+    while class != nil && class != base && class != base_metaclass {
+        let Some(&super::ClassHostObject {
+            superclass,
+            ref methods,
+            ..
+        }) = env.objc.get_host_object(class)?.as_any().downcast_ref()
+        else {
+            return None;
+        };
+        if methods.contains_key(&selector) {
+            return Some(selector);
+        }
+        class = superclass;
+    }
+    None
+}
+
+/// Let a class add a missing method. Returns whether it did.
+fn resolve_method(env: &mut Environment, receiver: id, selector: SEL) -> bool {
+    let class = ObjC::read_isa(receiver, &env.mem);
+    if !env.objc.resolved_methods.insert((class, selector)) {
+        return false;
+    }
+    let Some(&super::ClassHostObject { is_metaclass, .. }) = env
+        .objc
+        .get_host_object(class)
+        .and_then(|object| object.as_any().downcast_ref())
+    else {
+        return false;
+    };
+    // Classes are asked about their own methods, too.
+    let (asked, name, owner) = if is_metaclass {
+        (receiver, "resolveClassMethod:", class)
+    } else {
+        let owner = ObjC::read_isa(class, &env.mem);
+        (class, "resolveInstanceMethod:", owner)
+    };
+    let Some(resolve) = has_own_method(env, owner, name) else {
+        return false;
+    };
+    let _: bool = msg_send(env, (asked, resolve, selector));
+    env.objc.class_has_method(class, selector)
+}
+
+/// If a class has its own `forwardInvocation:`, get the function that makes an
+/// invocation from the current arguments and calls that method.
+fn forwarding_function(
+    env: &mut Environment,
+    class: Class,
+    selector: SEL,
+) -> Option<crate::abi::GuestFunction> {
+    let forward = has_own_method(env, class, "forwardInvocation:")?;
+    if forward == selector {
+        return None;
+    }
+    env.guest_symbol("__ipain_forward")
+}
+
 /// The core implementation of `objc_msgSend`, the main function of Objective-C.
 ///
 /// Note that while only two parameters (usually receiver and selector) are
@@ -252,12 +318,28 @@ fn objc_msgSend_inner(
 
             if is_64bit() && super2.is_none() {
                 let regs = env.cpu.save_arguments();
-                let target = find_other_receiver(env, receiver, selector);
+                let resolved = resolve_method(env, receiver, selector);
+                let target = if resolved {
+                    receiver
+                } else {
+                    find_other_receiver(env, receiver, selector)
+                };
                 env.cpu.restore_arguments(regs);
                 if target != nil {
                     env.cpu.x_mut()[0] = guest_address(target.to_bits());
                     env.objc.message_from_app = from_app;
                     objc_msgSend_inner(env, target, selector, None, tolerate_type_mismatch, true);
+                    return;
+                }
+            }
+
+            if is_64bit() && super2.is_none() {
+                if let Some(function) = forwarding_function(env, orig_class, selector) {
+                    if from_app {
+                        env.cpu.branch(function);
+                    } else {
+                        function.call_without_pushing_stack_frame(env);
+                    }
                     return;
                 }
             }
@@ -284,7 +366,16 @@ fn objc_msgSend_inner(
             return;
         }
 
-        let host_object = env.objc.get_host_object(class).unwrap();
+        let Some(host_object) = env.objc.get_host_object(class) else {
+            assert!(is_64bit());
+            // It isn't an object, or not one anymore.
+            crate::modern::report_missing(format!(
+                "object that was sent {}",
+                selector.as_str(&env.mem)
+            ));
+            env.cpu.clear_return_value();
+            return;
+        };
 
         if let Some(&super::ClassHostObject {
             superclass,
@@ -339,6 +430,16 @@ Type mismatch when sending message {} to {:?}!
                     // interfere with pass-through of stack arguments.
                     IMP::Guest(guest_imp) => {
                         let guest_imp = *guest_imp;
+                        if guest_imp.to_ptr().is_null() {
+                            let name = name.clone();
+                            crate::modern::report_missing(format!(
+                                "method {} of {}, which has no code",
+                                selector.as_str(&env.mem),
+                                name,
+                            ));
+                            env.cpu.clear_return_value();
+                            return;
+                        }
                         if is_64bit() {
                             if let Some(&types) = guest_method_signatures.get(&selector) {
                                 let types = env.mem.cstr_at(types);

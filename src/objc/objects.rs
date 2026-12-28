@@ -312,6 +312,10 @@ impl super::ObjC {
             panic!("No entry found for object {object:?}, it may have already been deallocated");
         };
         let Some(refcount) = entry.refcount.as_mut() else {
+            if crate::abi64::is_64bit() {
+                // A constant object, or one that is being deallocated.
+                return;
+            }
             // Might mean a missing `retain` override.
             panic!("Attempt to increment refcount on static-lifetime object {object:?}!");
         };
@@ -334,6 +338,10 @@ impl super::ObjC {
             panic!("No entry found for object {object:?}, it may have already been deallocated");
         };
         let Some(refcount) = entry.refcount.as_mut() else {
+            if crate::abi64::is_64bit() {
+                // A constant object, or one that is being deallocated.
+                return false;
+            }
             // Might mean a missing `release` override.
             panic!("Attempt to decrement refcount on static-lifetime object {object:?}!");
         };

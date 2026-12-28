@@ -98,12 +98,19 @@ pub const CLASSES: ClassExports = objc_classes! {
     assert!(host_obj.current_key.is_none());
     assert!(host_obj.plist.is_empty());
 
-    let plist = Value::from_reader(Cursor::new(slice)).unwrap();
-    let plist = plist.into_dictionary().unwrap();
-    assert!(plist["$version"].as_unsigned_integer() == Some(100000));
-    assert!(plist["$archiver"].as_string() == Some("NSKeyedArchiver"));
-
-    let key_count = plist["$objects"].as_array().unwrap().len();
+    let plist = Value::from_reader(Cursor::new(slice))
+        .ok()
+        .and_then(|plist| plist.into_dictionary());
+    let key_count = plist
+        .as_ref()
+        .and_then(|plist| plist.get("$objects"))
+        .and_then(|objects| objects.as_array())
+        .map(|objects| objects.len());
+    let (Some(plist), Some(key_count)) = (plist, key_count) else {
+        log!("This data isn't an archive of NSKeyedArchiver.");
+        release(env, this);
+        return nil;
+    };
 
     host_obj.already_unarchived = vec![None; key_count];
     host_obj.plist = plist;
@@ -146,62 +153,39 @@ pub const CLASSES: ClassExports = objc_classes! {
 // if the key is unknown.
 
 - (bool)decodeBoolForKey:(id)key { // NSString *
-    get_value_to_decode_for_key(env, this, key)
-        .is_some_and(|value| value.as_boolean().unwrap())
+    get_number_for_key(env, this, key).0 != 0
 }
-
 - (f64)decodeDoubleForKey:(id)key { // NSString *
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0.0,
-        |value| value.as_real().unwrap()
-    )
+    get_number_for_key(env, this, key).1
 }
-
 - (f32)decodeFloatForKey:(id)key { // NSString *
-    // TODO: Check bounds, raise NSRangeException if it doesn't fit
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0.0,
-        |value| value.as_real().unwrap()
-    ) as f32
+    get_number_for_key(env, this, key).1 as f32
 }
-
 - (NSInteger)decodeIntegerForKey:(id)key { // NSString *
-    // TODO: Check bounds, raise NSRangeException if it doesn't fit
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0,
-        |value| value.as_signed_integer().unwrap()
-    ).try_into().unwrap()
+    get_number_for_key(env, this, key).0 as NSInteger
 }
-
 - (i32)decodeIntForKey:(id)key { // NSString *
-    // TODO: Check bounds, raise NSRangeException if it doesn't fit
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0,
-        |value| value.as_signed_integer().unwrap()
-    ).try_into().unwrap()
+    get_number_for_key(env, this, key).0 as i32
 }
-
 - (i32)decodeInt32ForKey:(id)key { // NSString *
-    // TODO: Check bounds, raise NSRangeException if it doesn't fit
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0,
-        |value| value.as_signed_integer().unwrap()
-    ).try_into().unwrap()
+    get_number_for_key(env, this, key).0 as i32
 }
-
 - (i64)decodeInt64ForKey:(id)key { // NSString *
-    get_value_to_decode_for_key(env, this, key).map_or(
-        0,
-        |value| value.as_signed_integer().unwrap()
-    )
+    get_number_for_key(env, this, key).0
 }
 
 - (id)decodeObjectForKey:(id)key { // NSString*
     let Some(next_uid) = get_value_to_decode_for_key(env, this, key) else {
         return nil;
     };
-    let next_uid = next_uid.as_uid().copied().unwrap();
-    let object = unarchive_key(env, this, next_uid);
+    let object = match next_uid.clone() {
+        Value::Uid(uid) => unarchive_key(env, this, uid),
+        // Something that isn't an object of its own.
+        value => {
+            let object = unarchive_value(env, &value);
+            return autorelease(env, object);
+        }
+    };
 
     // on behalf of the caller
     retain(env, object);
@@ -233,7 +217,13 @@ pub const CLASSES: ClassExports = objc_classes! {
     get_value_to_decode_for_key(env, this, key).is_some()
 }
 
-// TODO: add more decode methods
+// For the support library: the objects in the "NS.objects" of what is being
+// decoded, as an array.
+- (id)_ipain_currentObjects {
+    let objects = decode_current_array(env, this);
+    let array = crate::frameworks::foundation::ns_array::from_vec(env, objects);
+    autorelease(env, array)
+}
 
 // These come from a category in UIKit's UIGeometry.h
 - (CGPoint)decodeCGPointForKey:(id)key { // NSString*
@@ -282,6 +272,9 @@ fn get_value_to_decode_for_key(env: &mut Environment, unarchiver: id, key: id) -
 /// possibly autorelease it as appropriate.
 fn unarchive_key(env: &mut Environment, unarchiver: id, key: Uid) -> id {
     let host_obj = borrow_host_obj(env, unarchiver);
+    if key.get() == 0 {
+        return nil; // "$null"
+    }
     if let Some(existing) = host_obj.already_unarchived[key.get() as usize] {
         return existing;
     }
@@ -308,7 +301,14 @@ fn unarchive_key(env: &mut Environment, unarchiver: id, key: Uid) -> id {
                     // while holding a reference to the class name, since it
                     // is ultimately owned by ObjC via the host object
                     let class_name = class_name.to_string();
-                    env.objc.get_known_class(&class_name, &mut env.mem)
+                    let name = env.mem.alloc_and_write_cstr(class_name.as_bytes());
+                    let class = crate::objc::objc_getClass(env, name.cast_const());
+                    env.mem.free(name.cast());
+                    if class == nil {
+                        log!("Can't unarchive an object of the unknown class {}.", class_name);
+                        return nil;
+                    }
+                    class
                 };
                 let host_obj = borrow_host_obj(env, unarchiver); // reborrow
 
@@ -327,6 +327,20 @@ fn unarchive_key(env: &mut Environment, unarchiver: id, key: Uid) -> id {
 
             new_object
         }
+        item => {
+            let item = item.clone();
+            unarchive_value(env, &item)
+        }
+    };
+
+    let host_obj = borrow_host_obj(env, unarchiver); // reborrow
+    host_obj.already_unarchived[key.get() as usize] = Some(new_object);
+    new_object
+}
+
+/// Make an object from a value that has no class. It's owned by the caller.
+fn unarchive_value(env: &mut Environment, value: &Value) -> id {
+    match value {
         Value::String(s) => {
             let s = s.to_string();
             from_rust_string(env, s)
@@ -351,12 +365,41 @@ fn unarchive_key(env: &mut Environment, unarchiver: id, key: Uid) -> id {
             let number: id = msg_class![env; NSNumber alloc];
             msg![env; number initWithDouble:val]
         }
-        _ => unimplemented!("Unarchive: {:#?}", item),
-    };
+        Value::Boolean(val) => {
+            let val = *val;
+            let number: id = msg_class![env; NSNumber alloc];
+            msg![env; number initWithBool:val]
+        }
+        Value::Data(bytes) => {
+            let len: GuestUSize = bytes.len().try_into().unwrap();
+            let guest_bytes: MutVoidPtr = env.mem.alloc(len.max(1));
+            env.mem
+                .bytes_at_mut(guest_bytes.cast(), len)
+                .copy_from_slice(bytes);
+            let data: id = msg_class![env; NSData alloc];
+            msg![env; data initWithBytesNoCopy:guest_bytes length:len]
+        }
+        _ => {
+            log!("TODO: unarchive {:?}", value);
+            nil
+        }
+    }
+}
 
-    let host_obj = borrow_host_obj(env, unarchiver); // reborrow
-    host_obj.already_unarchived[key.get() as usize] = Some(new_object);
-    new_object
+/// Number for a key as an integer and as a float, whatever kind it was
+/// archived as. 0 if there is none.
+fn get_number_for_key(env: &mut Environment, unarchiver: id, key: id) -> (i64, f64) {
+    match get_value_to_decode_for_key(env, unarchiver, key) {
+        Some(Value::Boolean(val)) => (*val as i64, *val as i64 as f64),
+        Some(Value::Integer(val)) => {
+            let val = val
+                .as_signed()
+                .unwrap_or_else(|| val.as_unsigned().unwrap_or(0) as i64);
+            (val, val as f64)
+        }
+        Some(Value::Real(val)) => (*val as i64, *val),
+        _ => (0, 0.0),
+    }
 }
 
 /// Shortcut for use by `[_touchHLE_NSArray initWithCoder:]`.
@@ -422,8 +465,11 @@ pub fn decode_current_data(env: &mut Environment, unarchiver: id, is_mutable: bo
         .bytes_at_mut(guest_bytes.cast(), len)
         .copy_from_slice(bytes.as_slice());
 
-    assert!(is_mutable); // TODO
-    let data: id = msg_class![env; NSMutableData alloc];
+    let data: id = if is_mutable {
+        msg_class![env; NSMutableData alloc]
+    } else {
+        msg_class![env; NSData alloc]
+    };
     msg![env; data initWithBytesNoCopy:guest_bytes length:len freeWhenDone:true]
 }
 
@@ -459,7 +505,7 @@ pub fn decode_current_number(env: &mut Environment, unarchiver: id) -> id {
     let bool_key = get_static_str(env, "NS.boolval");
     if let Some(value) = get_value_to_decode_for_key(env, unarchiver, int_key) {
         // TODO: deal with type coercion
-        let longlong = value.as_signed_integer().unwrap();
+        let longlong = value.as_signed_integer().unwrap_or(0);
         msg![env; num initWithLongLong:longlong]
     } else if let Some(value) = get_value_to_decode_for_key(env, unarchiver, dbl_key) {
         // TODO: deal with type coercion
@@ -478,7 +524,13 @@ fn keys_for_key(env: &mut Environment, unarchiver: id, key: &str) -> Vec<Uid> {
     let host_obj = borrow_host_obj(env, unarchiver);
     let objects = host_obj.plist["$objects"].as_array().unwrap();
     let item = &objects[host_obj.current_key.unwrap().get() as usize];
-    let keys = item.as_dictionary().unwrap()[key].as_array().unwrap();
+    let Some(keys) = item
+        .as_dictionary()
+        .and_then(|dict| dict.get(key))
+        .and_then(|keys| keys.as_array())
+    else {
+        return Vec::new();
+    };
     keys.iter()
         .map(|value| value.as_uid().copied().unwrap())
         .collect()

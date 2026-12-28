@@ -558,6 +558,11 @@ fn fflush(env: &mut Environment, file_ptr: MutPtr<FILE>) -> i32 {
     // TODO: handle errno properly
     set_errno(env, 0);
 
+    if file_ptr.is_null() {
+        // All files. Nothing is held back in here, so there's nothing to do.
+        return 0;
+    }
+
     _touchHLE_check_file_object_lock(env, file_ptr);
     let FILE { fd } = env.mem.read(file_ptr);
     posix_io::fflush(env, fd)

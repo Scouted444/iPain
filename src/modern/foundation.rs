@@ -38,8 +38,14 @@ fn enumerate(env: &mut Environment, objects: Vec<id>, reverse: bool, block: id) 
 /// subclasses of the ones in here but only have the most important methods.
 /// This turns them into normal ones, and returns everything else unchanged.
 pub fn host_copy(env: &mut Environment, object: id) -> id {
-    if object == nil || env.objc.get_host_object(object).is_some() {
+    if object == nil {
         return object;
+    }
+    if let Some(host_object) = env.objc.get_host_object(object) {
+        // Subclasses in the app have their own storage, so there's nothing in here.
+        if !host_object.as_any().is::<crate::objc::TrivialHostObject>() {
+            return object;
+        }
     }
     let class = ObjC::read_isa(object, &env.mem);
     let mut is_a = |name: &str| {

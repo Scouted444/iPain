@@ -42,6 +42,22 @@ pub const CLASSES: ClassExports = objc_classes! {
 // NSTimer doesn't seem to be an abstract class?
 @implementation NSTimer: NSObject
 
++ (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
+    // The initializers in the support library return another timer instead.
+    let host_object = Box::new(NSTimerHostObject {
+        ns_interval: 0.0,
+        rust_interval: Duration::ZERO,
+        target: nil,
+        selector: env.objc.lookup_selector("fire").unwrap(),
+        user_info: nil,
+        repeats: false,
+        due_by: None,
+        run_loop: nil,
+        is_running_callback: false,
+    });
+    env.objc.alloc_object(this, host_object, &mut env.mem)
+}
+
 + (id)timerWithTimeInterval:(NSTimeInterval)ns_interval
                      target:(id)target
                    selector:(SEL)selector
@@ -114,6 +130,23 @@ pub const CLASSES: ClassExports = objc_classes! {
         host_object.ns_interval
     } else {
         0.0 // this is the documented behaviour!
+    }
+}
+// Seconds until the timer fires, for the support library's `fireDate`.
+- (NSTimeInterval)_ipain_remaining {
+    match env.objc.borrow::<NSTimerHostObject>(this).due_by {
+        Some(due_by) => due_by
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64(),
+        None => 0.0,
+    }
+}
+- (())_ipain_setRemaining:(NSTimeInterval)seconds {
+    let timer = env.objc.borrow_mut::<NSTimerHostObject>(this);
+    if timer.due_by.is_some() {
+        // +[NSDate distantFuture] is used to pause timers.
+        let seconds = seconds.clamp(0.0, 1.0e9);
+        timer.due_by = Instant::now().checked_add(Duration::from_secs_f64(seconds));
     }
 }
 - (id)userInfo {

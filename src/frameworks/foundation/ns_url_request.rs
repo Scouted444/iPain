@@ -10,7 +10,7 @@ use crate::frameworks::foundation::ns_string::to_rust_string;
 use crate::objc::{
     autorelease, id, nil, objc_classes, release, ClassExports, HostObject, NSZonePtr,
 };
-use crate::{msg, msg_class, todo_objc_setter};
+use crate::{msg, msg_class, Environment};
 
 type NSURLRequestCachePolicy = NSUInteger;
 const NSURLRequestUseProtocolCachePolicy: NSURLRequestCachePolicy = 0;
@@ -137,6 +137,24 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (id)URL {
     env.objc.borrow::<NSURLRequestHostObject>(this).url
 }
+- (id)HTTPMethod {
+    env.objc.borrow::<NSURLRequestHostObject>(this).http_method
+}
+- (NSURLRequestCachePolicy)cachePolicy {
+    env.objc.borrow::<NSURLRequestHostObject>(this).cache_policy
+}
+- (NSTimeInterval)timeoutInterval {
+    env.objc.borrow::<NSURLRequestHostObject>(this).timeout_interval
+}
+- (id)allHTTPHeaderFields {
+    let fields = env.objc.borrow::<NSURLRequestHostObject>(this).http_header_fields;
+    msg_class![env; NSDictionary dictionaryWithDictionary:fields]
+}
+- (id)valueForHTTPHeaderField:(id)field { // NSString *
+    let field = existing_field(env, this, field);
+    let fields = env.objc.borrow::<NSURLRequestHostObject>(this).http_header_fields;
+    msg![env; fields objectForKey:field]
+}
 - (id)HTTPBody {
     env.objc.borrow::<NSURLRequestHostObject>(this).http_body
 }
@@ -162,7 +180,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSMutableURLRequest: NSURLRequest
 
 - (())setCachePolicy:(NSURLRequestCachePolicy)cache_policy {
-    todo_objc_setter!(this, cache_policy);
+    env.objc.borrow_mut::<NSURLRequestHostObject>(this).cache_policy = cache_policy;
 }
 
 - (())setHTTPMethod:(id)http_method { // NSString *
@@ -192,22 +210,64 @@ pub const CLASSES: ClassExports = objc_classes! {
     // No need to retain url_copy as we made a copy
 }
 
+- (())setTimeoutInterval:(NSTimeInterval)interval {
+    env.objc.borrow_mut::<NSURLRequestHostObject>(this).timeout_interval = interval;
+}
+
+- (())setAllHTTPHeaderFields:(id)new { // NSDictionary *
+    let fields = env.objc.borrow::<NSURLRequestHostObject>(this).http_header_fields;
+    () = msg![env; fields removeAllObjects];
+    if new != nil {
+        () = msg![env; fields addEntriesFromDictionary:new];
+    }
+}
+
 - (())setValue:(id)value // NSString *
     forHTTPHeaderField:(id)field { // NSString *
-    log_dbg!("[(NSURLRequest*){:?} setValue:'{}' forHTTPHeaderField:'{}']", this, to_rust_string(env, value), to_rust_string(env, field));
-    let http_header_fields = env.objc.borrow_mut::<NSURLRequestHostObject>(this).http_header_fields;
-    () = msg![env; http_header_fields setObject:value forKey:field];
+    if field == nil {
+        return;
+    }
+    let field = existing_field(env, this, field);
+    let fields = env.objc.borrow::<NSURLRequestHostObject>(this).http_header_fields;
+    if value == nil {
+        () = msg![env; fields removeObjectForKey:field];
+    } else {
+        () = msg![env; fields setObject:value forKey:field];
+    }
 }
 
 - (())addValue:(id)value // NSString *
     forHTTPHeaderField:(id)field { // NSString *
-    log_dbg!("[(NSURLRequest*){:?} addValue:'{}' forHTTPHeaderField:'{}']", this, to_rust_string(env, value), to_rust_string(env, field));
-    let http_header_fields = env.objc.borrow_mut::<NSURLRequestHostObject>(this).http_header_fields;
-    let existing: id = msg![env; http_header_fields objectForKey:field];
-    assert_eq!(existing, nil); // TODO: append values with comma
-    () = msg![env; http_header_fields setObject:value forKey:field];
+    let old: id = msg![env; this valueForHTTPHeaderField:field];
+    let value = if old == nil {
+        value
+    } else {
+        let (old, value) = (to_rust_string(env, old), to_rust_string(env, value));
+        let both = ns_string::from_rust_string(env, format!("{old},{value}"));
+        crate::objc::autorelease(env, both)
+    };
+    msg![env; this setValue:value forHTTPHeaderField:field]
 }
 
 @end
 
 };
+
+/// Names of header fields don't depend on upper and lower case. Get the name
+/// that is in use already, if there's one.
+fn existing_field(env: &mut Environment, request: id, field: id) -> id {
+    let fields = env
+        .objc
+        .borrow::<NSURLRequestHostObject>(request)
+        .http_header_fields;
+    let wanted = to_rust_string(env, field).to_lowercase();
+    let keys: id = msg![env; fields allKeys];
+    let count: NSUInteger = msg![env; keys count];
+    for i in 0..count {
+        let key: id = msg![env; keys objectAtIndex:i];
+        if to_rust_string(env, key).to_lowercase() == wanted {
+            return key;
+        }
+    }
+    field
+}

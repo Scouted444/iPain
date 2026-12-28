@@ -414,7 +414,11 @@ pub fn write(
     set_errno(env, 0);
 
     // TODO: error handling for unknown fd?
-    let file = env.libc_state.posix_io.file_for_fd(fd).unwrap();
+    let file = env.libc_state.posix_io.file_for_fd(fd);
+    let Some(file) = file else {
+        set_errno(env, crate::libc::errno::EBADF);
+        return -1;
+    };
 
     if buffer.is_null() {
         assert_eq!(size, 0);

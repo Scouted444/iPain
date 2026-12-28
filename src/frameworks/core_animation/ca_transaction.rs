@@ -198,21 +198,26 @@ pub const CLASSES: ClassExports = objc_classes! {
     let key_string = to_rust_string(env, key);
     let value = match &*key_string {
         kCATransactionAnimationDuration => {
-            let animation_duration = ThreadLocalState::get_current_transaction(env).unwrap().animation_duration;
+            let transaction = ThreadLocalState::get_current_transaction(env);
+            let animation_duration = transaction.map_or(0.25, |t| t.animation_duration);
             msg_class![env; NSNumber numberWithDouble:animation_duration]
         },
         kCATransactionDisableActions => {
-            let disable_actions = ThreadLocalState::get_current_transaction(env).unwrap().disable_actions;
+            let transaction = ThreadLocalState::get_current_transaction(env);
+            let disable_actions = transaction.is_some_and(|t| t.disable_actions);
             msg_class![env; NSNumber numberWithBool:disable_actions]
         },
         kCATransactionAnimationTimingFunction => {
-            ThreadLocalState::get_current_transaction(env).unwrap().animation_timing_function
+            ThreadLocalState::get_current_transaction(env)
+                .map_or(nil, |t| t.animation_timing_function)
         },
         kCATransactionCompletionBlock => {
-            unimplemented!()
+            msg![env; this completionBlock]
         },
         _ => {
-            ThreadLocalState::get_current_transaction(env).unwrap().data.get(&*key_string).cloned().unwrap_or(nil)
+            ThreadLocalState::get_current_transaction(env)
+                .and_then(|t| t.data.get(&*key_string).cloned())
+                .unwrap_or(nil)
         }
     };
     log_dbg!("[CATransaction valueForKey:{:?} ({})] => {:?}", key, key_string, value);

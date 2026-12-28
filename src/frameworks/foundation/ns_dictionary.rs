@@ -48,6 +48,25 @@ pub(super) struct DictionaryHostObject {
     pub(super) count: NSUInteger,
 }
 impl HostObject for DictionaryHostObject {}
+
+/// For [crate::modern::constants]
+pub fn constant_dictionary() -> Box<dyn crate::objc::AnyHostObject> {
+    Box::new(DictionaryHostObject {
+        map: HashMap::new(),
+        count: 0,
+    })
+}
+/// For [crate::modern::constants]
+pub fn fill_constant_dictionary(env: &mut Environment, dictionary: id, items: Vec<(id, id)>) {
+    let mut contents = DictionaryHostObject {
+        map: HashMap::new(),
+        count: 0,
+    };
+    for (key, value) in items {
+        contents.insert(env, key, value, /* copy_key: */ false);
+    }
+    *env.objc.borrow_mut::<DictionaryHostObject>(dictionary) = contents;
+}
 impl DictionaryHostObject {
     pub(super) fn lookup(&self, env: &mut Environment, key: id) -> id {
         let hash: Hash = msg![env; key hash];
@@ -383,9 +402,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSDictionary: NSObject
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSDictionary might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSDictionary", &mut env.mem));
+    if this != env.objc.get_known_class("NSDictionary", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSDictionary allocWithZone:zone]
 }
 
@@ -434,7 +455,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (id)init {
-    todo!("TODO: Implement [dictionary init] for custom subclasses")
+    this
 }
 
 // These probably comes from some category related to plists.
@@ -550,9 +571,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSMutableDictionary: NSDictionary
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSDictionary might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSMutableDictionary", &mut env.mem));
+    if this != env.objc.get_known_class("NSMutableDictionary", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSMutableDictionary allocWithZone:zone]
 }
 
@@ -592,6 +615,10 @@ pub const CLASSES: ClassExports = objc_classes! {
     let res = msg![env; res initWithDictionary:tmp];
     release(env, tmp);
     res
+}
+
+- (id)initWithCapacity:(NSUInteger)_capacity {
+    msg![env; this init]
 }
 
 @end

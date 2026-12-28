@@ -118,7 +118,8 @@ macro_rules! impl_HostIMP {
             $($P: GuestArg + 'static,)*
         {
             fn type_info(&self) -> (TypeId, &'static str) {
-                todo!("host-to-host message calls with var-args"); // TODO
+                // Without the arguments that vary
+                <(R, (id, SEL, $($P,)*)) as MsgSendSignature>::type_info()
             }
         }
 

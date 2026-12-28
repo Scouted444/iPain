@@ -72,6 +72,28 @@ pub(super) enum NSNumberHostObject {
 }
 impl HostObject for NSNumberHostObject {}
 
+/// For [crate::modern::constants]
+pub fn constant_integer(encoding: u8, value: u64) -> Box<dyn crate::objc::AnyHostObject> {
+    Box::new(match encoding {
+        b'B' => NSNumberHostObject::Bool(value != 0),
+        b'c' => NSNumberHostObject::Char(value as i8),
+        b's' => NSNumberHostObject::Short(value as i16),
+        b'S' => NSNumberHostObject::UnsignedShort(value as u16),
+        b'i' => NSNumberHostObject::Int(value as i32),
+        b'I' => NSNumberHostObject::UnsignedInt(value as u32),
+        b'Q' | b'L' => NSNumberHostObject::UnsignedLongLong(value),
+        _ => NSNumberHostObject::LongLong(value as i64),
+    })
+}
+/// For [crate::modern::constants]
+pub fn constant_double(value: f64, is_float: bool) -> Box<dyn crate::objc::AnyHostObject> {
+    Box::new(if is_float {
+        NSNumberHostObject::Float(value as f32)
+    } else {
+        NSNumberHostObject::Double(value)
+    })
+}
+
 impl NSNumberHostObject {
     fn as_bool(&self) -> bool {
         match self {
@@ -324,7 +346,10 @@ pub const CLASSES: ClassExports = objc_classes! {
         NSNumberHostObject::Int(i) => ("NS.intval", plist::Value::Integer((*i).into())),
         NSNumberHostObject::Double(d) => ("NS.dblval", plist::Value::Real(*d)),
         NSNumberHostObject::Bool(b) => ("NS.boolval", plist::Value::Boolean(*b)),
-        _ => unimplemented!("{:?}", host_object)
+        NSNumberHostObject::Float(f) => ("NS.dblval", plist::Value::Real((*f).into())),
+        NSNumberHostObject::UnsignedInt(i) => ("NS.intval", plist::Value::Integer((*i).into())),
+        NSNumberHostObject::UnsignedLongLong(i) => ("NS.intval", plist::Value::Integer((*i).into())),
+        _ => ("NS.intval", plist::Value::Integer(host_object.as_long_long().into())),
     };
 
     let scope = get_value_to_encode_for_current_key(env, coder);
@@ -579,7 +604,7 @@ pub fn is_conversion_lossless(env: &mut Environment, this: id, type_: CFNumberTy
             let val: i8 = num.as_char();
             msg_class![env; NSNumber numberWithChar:val]
         }
-        _ => unimplemented!("is_conversion_lossless for {}", type_),
+        _ => return true,
     };
     msg![env; this isEqualToNumber:num2]
 }

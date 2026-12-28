@@ -7,7 +7,7 @@
 #import "internal.h"
 #define OBJ(x) ((__bridge id)(void *)(x))
 #define OWNED(...) ((__bridge_retained void *)(__VA_ARGS__))
-void free(void *); int munmap(void *, size_t); int vm_deallocate(unsigned, unsigned long, size_t); extern unsigned mach_task_self_; void *opendir(const char *); int *__error(void); void _ipain_missing_function(const char *); const char *sel_getName(SEL);
+void free(void *); int munmap(void *, size_t); int vm_deallocate(unsigned, unsigned long, size_t); extern unsigned mach_task_self_; void *opendir(const char *); int *__error(void); void _ipain_missing_function(const char *);
 
 // === Foundation ===
 typedef void (^Deallocator)(void *, NSUInteger);
@@ -65,5 +65,3 @@ TYPES(DEFINE) __attribute__((constructor)) static void setUpTypes(void) { TYPES(
 void *__opendir2(const char *p, int flags) { return opendir(p); } void _Exit(int s) { extern void _exit(int); _exit(s); } const int sys_nerr = 107; int syscall(int n, ...) { _ipain_missing_function("syscall"); *__error() = 78; return -1; }
 // Debuggers and crash reporters look at these.
 void *malloc_logger; unsigned long objc_debug_taggedpointer_obfuscator; const unsigned char objc_debug_tag60_permutations[8] = {0, 1, 2, 3, 4, 5, 6, 7};
-/// What a method that doesn't exist leads to. Apps compare against it.
-id _objc_msgForward(id self, SEL s) { _ipain_missing_function(sel_getName(s)); return nil; }

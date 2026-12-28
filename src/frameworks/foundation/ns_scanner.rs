@@ -40,10 +40,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSScanner might be subclassed by something which needs
-    // allocWithZone: to have the normal behaviour. Unimplemented: call
-    // superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSScanner", &mut env.mem));
+    if this != env.objc.get_known_class("NSScanner", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSScanner allocWithZone:zone]
 }
 
@@ -92,6 +93,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (id)charactersToBeSkipped {
     env.objc.borrow::<NSScannerHostObject>(this).to_be_skipped
+}
+
+- (id)string {
+    env.objc.borrow::<NSScannerHostObject>(this).string
 }
 
 - (NSUInteger)scanLocation {

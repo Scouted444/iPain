@@ -22,6 +22,8 @@ struct CADisplayLinkHostObject {
     /// this pointer must not be used.
     ns_timer: id,
     paused: bool,
+    /// Was taken out of its run loop.
+    removed: bool,
     /// When the timer last fired, and the time between that and the one before.
     timestamp: f64,
     duration: f64,
@@ -67,9 +69,12 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (())setFrameInterval:(NSInteger)frameInterval {
     log_dbg!("[(CADisplayLink*){:?} setFrameInterval:{}]", this, frameInterval);
-    assert!(frameInterval >= 1);
+    let frameInterval = frameInterval.max(1);
     let interval = frameInterval as f64 / 60.0;
     let ns_timer = env.objc.borrow::<CADisplayLinkHostObject>(this).ns_timer;
+    if ns_timer == nil {
+        return;
+    }
     set_time_interval(env, ns_timer, interval);
 }
 
@@ -90,13 +95,23 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (())addToRunLoop:(id)run_loop forMode:(NSRunLoopMode)mode {
     log_dbg!("[(CADisplayLink*){:?} addToRunLoop:{:?} forMode:{:?}]", this, run_loop, mode);
-    let ns_timer = env.objc.borrow::<CADisplayLinkHostObject>(this).ns_timer;
+    let host_object = env.objc.borrow_mut::<CADisplayLinkHostObject>(this);
+    host_object.removed = false;
+    let ns_timer = host_object.ns_timer;
+    if ns_timer == nil {
+        return;
+    }
     () = msg![env; run_loop addTimer:ns_timer forMode:mode];
+}
+
+- (())removeFromRunLoop:(id)_run_loop forMode:(NSRunLoopMode)_mode {
+    env.objc.borrow_mut::<CADisplayLinkHostObject>(this).removed = true;
 }
 
 - (())invalidate {
     log_dbg!("[(CADisplayLink*){:?} invalidate]", this);
-    let ns_timer = env.objc.borrow::<CADisplayLinkHostObject>(this).ns_timer;
+    let host_object = env.objc.borrow_mut::<CADisplayLinkHostObject>(this);
+    let ns_timer = std::mem::replace(&mut host_object.ns_timer, nil);
     () = msg![env; ns_timer invalidate];
 }
 
@@ -112,10 +127,13 @@ pub const CLASSES: ClassExports = objc_classes! {
         selector,
         ns_timer,
         paused,
+        removed,
         ..
     } = env.objc.borrow::<CADisplayLinkHostObject>(this);
-    assert_eq!(ns_timer, timer);
-    if paused {
+    if ns_timer != timer {
+        return; // invalidated
+    }
+    if paused || removed {
         // This could be improved, as we're still running the timer,
         // but just not passing the actual call.
         return;

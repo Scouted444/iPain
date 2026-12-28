@@ -696,6 +696,9 @@ impl Dyld {
                 .find_map(|other_bin| other_bin.exported_symbols.get(name))
             {
                 Ptr::from_bits(addr)
+            } else if crate::modern::constants::is_constant_class(name) {
+                // See constants::register_constant_objects
+                continue;
             } else if let Some(class) = name.strip_prefix("_OBJC_CLASS_$_") {
                 if bind.optional && !ObjC::is_class_available(class) {
                     Ptr::null()

@@ -41,6 +41,10 @@ impl State {
 
 struct UIImageHostObject {
     cg_image: CGImageRef,
+    /// Pixels per point.
+    scale: CGFloat,
+    /// `UIImageOrientation`. Only kept, not used for drawing.
+    orientation: NSInteger,
 }
 impl HostObject for UIImageHostObject {}
 
@@ -51,7 +55,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation UIImage: NSObject
 
 + (id)allocWithZone:(NSZonePtr)_zone {
-    let host_object = Box::new(UIImageHostObject { cg_image: nil });
+    let host_object = Box::new(UIImageHostObject { cg_image: nil, scale: 1.0, orientation: 0 });
     env.objc.alloc_object(this, host_object, &mut env.mem)
 }
 
@@ -99,7 +103,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())dealloc {
-    let &UIImageHostObject { cg_image } = env.objc.borrow(this);
+    let &UIImageHostObject { cg_image, .. } = env.objc.borrow(this);
     CGImageRelease(env, cg_image);
 
     env.objc.dealloc_object(this, &mut env.mem)
@@ -121,19 +125,28 @@ pub const CLASSES: ClassExports = objc_classes! {
         release(env, this);
         return nil;
     };
-    // TODO: Real error handling. For now, most errors are likely to be caused
-    //       by a functionality gap in touchHLE, not the app actually trying to
-    //       load a broken file, so panicking is most useful.
-    let image = Image::from_bytes(&bytes).unwrap();
+    let Ok(image) = Image::from_bytes(&bytes) else {
+        log!("Warning: couldn't decode image file {:?}, returning nil", path);
+        release(env, this);
+        return nil;
+    };
     let cg_image = cg_image::from_image(env, image);
     env.objc.borrow_mut::<UIImageHostObject>(this).cg_image = cg_image;
     this
 }
 
 - (id)initWithData:(id)data { // NSData*
+    if data == nil {
+        release(env, this);
+        return nil;
+    }
     let slice = ns_data::to_rust_slice(env, data);
     // TODO: refactor common parts
-    let image = Image::from_bytes(slice).unwrap();
+    let Ok(image) = Image::from_bytes(slice) else {
+        log!("Warning: couldn't decode an image from data, returning nil");
+        release(env, this);
+        return nil;
+    };
     let cg_image = cg_image::from_image(env, image);
     env.objc.borrow_mut::<UIImageHostObject>(this).cg_image = cg_image;
     this
@@ -155,21 +168,30 @@ pub const CLASSES: ClassExports = objc_classes! {
 // TODO: should have UIImageOrientation type
 - (NSInteger)imageOrientation {
     // FIXME: load image orientation info from file?
-    0 // UIImageOrientationUp
+    env.objc.borrow::<UIImageHostObject>(this).orientation
 }
 
 - (CGSize)size {
-    let image = env.objc.borrow::<UIImageHostObject>(this).cg_image;
+    let &UIImageHostObject { cg_image: image, scale, .. } = env.objc.borrow(this);
+    if image == nil {
+        return CGSize { width: 0.0, height: 0.0 };
+    }
     let (width, height) = cg_image::borrow_image(&env.objc, image).dimensions();
     CGSize {
-        width: width as _,
-        height: height as _,
+        width: width as CGFloat / scale,
+        height: height as CGFloat / scale,
     }
 }
 
+// For the support library.
+- (())_ipain_setScale:(CGFloat)scale orientation:(NSInteger)orientation {
+    let image = env.objc.borrow_mut::<UIImageHostObject>(this);
+    image.scale = if scale > 0.0 { scale } else { 1.0 };
+    image.orientation = orientation;
+}
+
 - (CGFloat)scale {
-    // TODO: support other scales, such as @2x
-    1.0
+    env.objc.borrow::<UIImageHostObject>(this).scale
 }
 
 - (())drawInRect:(CGRect)rect {
@@ -185,13 +207,8 @@ pub const CLASSES: ClassExports = objc_classes! {
         return;
     }
     let image = env.objc.borrow::<UIImageHostObject>(this).cg_image;
-    let rect = CGRect {
-        origin: point,
-        size: CGSize {
-            width: CGImageGetWidth(env, image) as CGFloat,
-            height: CGImageGetHeight(env, image) as CGFloat,
-        }
-    };
+    let size: CGSize = msg![env; this size];
+    let rect = CGRect { origin: point, size };
     CGContextDrawImage(env, context, rect, image);
 }
 

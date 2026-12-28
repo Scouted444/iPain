@@ -10,6 +10,7 @@
 
 mod path_algorithms;
 
+use crate::abi64::LongValue;
 use crate::abi64::LongUInt;
 use super::ns_keyed_archiver::set_value_to_encode_for_current_key;
 use super::{ns_array, ns_keyed_unarchiver};
@@ -426,9 +427,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSString: NSObject
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSString might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSString", &mut env.mem));
+    if this != env.objc.get_known_class("NSString", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSString allocWithZone:zone]
 }
 
@@ -1281,21 +1284,20 @@ pub const CLASSES: ClassExports = objc_classes! {
     float_value_common(env, this)
 }
 
-- (NSInteger)integerValue {
-    msg![env; this intValue]
+- (LongValue)integerValue {
+    let value = parse_integer(&to_rust_string(env, this));
+    if crate::abi64::is_64bit() {
+        LongValue(value)
+    } else {
+        LongValue(value.clamp(i32::MIN.into(), i32::MAX.into()))
+    }
+}
+- (i64)longLongValue {
+    parse_integer(&to_rust_string(env, this))
 }
 - (i32)intValue {
-    let st = to_rust_string(env, this);
-    let st = st.trim_start();
-    let mut cutoff = st.len();
-    for (i, c) in st.char_indices() {
-        if !c.is_ascii_digit() && c != '+' && c != '-' {
-            cutoff = i;
-            break;
-        }
-    }
-    // TODO: handle over/underflow properly
-    st[..cutoff].parse().unwrap_or(0)
+    let value = parse_integer(&to_rust_string(env, this));
+    value.clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
 - (id)lowercaseString {
@@ -1322,10 +1324,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSMutableString: NSString
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSMutableString might be subclassed by something
-    // which needs allocWithZone: to have the normal behaviour.
-    // Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSMutableString", &mut env.mem));
+    if this != env.objc.get_known_class("NSMutableString", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSMutableString allocWithZone:zone]
 }
 
@@ -1376,6 +1379,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 
     let res: id = msg![env; left stringByAppendingString:right];
     () = msg![env; this setString:res];
+}
+
+- (id)initWithCapacity:(NSUInteger)_capacity {
+    msg![env; this init]
 }
 
 @end
@@ -2208,4 +2215,21 @@ fn string_by_replacing_occurrences_inner(
     let result_ns_string = msg_class![env; _touchHLE_NSString alloc];
     *env.objc.borrow_mut(result_ns_string) = StringHostObject::Utf16(result);
     autorelease(env, result_ns_string)
+}
+
+/// Read the integer at the start of a string. Like on an iPhone, the result is
+/// as close as possible if it doesn't fit, and 0 if there is none.
+fn parse_integer(string: &str) -> i64 {
+    let string = string.trim_start();
+    let (is_negative, digits) = match string.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, string.strip_prefix('+').unwrap_or(string)),
+    };
+    let mut value: i64 = 0;
+    for digit in digits.bytes().take_while(|c| c.is_ascii_digit()) {
+        let digit = i64::from(digit - b'0');
+        let digit = if is_negative { -digit } else { digit };
+        value = value.saturating_mul(10).saturating_add(digit);
+    }
+    value
 }

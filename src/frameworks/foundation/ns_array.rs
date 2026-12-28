@@ -41,6 +41,11 @@ pub(super) struct ArrayHostObject {
 }
 impl HostObject for ArrayHostObject {}
 
+/// For [crate::modern::constants]
+pub fn constant_array(array: Vec<id>) -> Box<dyn crate::objc::AnyHostObject> {
+    Box::new(ArrayHostObject { array })
+}
+
 pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
@@ -53,9 +58,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSArray: NSObject
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSArray might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSArray", &mut env.mem));
+    if this != env.objc.get_known_class("NSArray", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSArray allocWithZone:zone]
 }
 
@@ -262,9 +269,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSMutableArray: NSArray
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSArray might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSMutableArray", &mut env.mem));
+    if this != env.objc.get_known_class("NSMutableArray", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSMutableArray allocWithZone:zone]
 }
 
@@ -344,6 +353,10 @@ pub const CLASSES: ClassExports = objc_classes! {
     let other: id = msg_class![env; NSArray alloc];
     let other: id = msg![env; other initWithArray:this];
     other
+}
+
+- (id)initWithCapacity:(NSUInteger)_capacity {
+    msg![env; this init]
 }
 
 @end

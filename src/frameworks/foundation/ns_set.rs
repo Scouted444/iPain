@@ -36,9 +36,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSSet: NSObject
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSSet might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSSet", &mut env.mem));
+    if this != env.objc.get_known_class("NSSet", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSSet allocWithZone:zone]
 }
 
@@ -61,7 +63,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 + (id)setWithObjects:(id)first_obj, ...args {
-    assert!(this == env.objc.get_known_class("NSSet", &mut env.mem));
     let new: id = msg![env; this alloc];
     env.objc.borrow_mut::<SetHostObject>(new).dict = set_from_objects(env, first_obj, args);
     autorelease(env, new)
@@ -96,14 +97,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSMutableSet: NSSet
 
 + (id)allocWithZone:(NSZonePtr)zone {
-    // NSSet might be subclassed by something which needs allocWithZone:
-    // to have the normal behaviour. Unimplemented: call superclass alloc then.
-    assert!(this == env.objc.get_known_class("NSMutableSet", &mut env.mem));
+    if this != env.objc.get_known_class("NSMutableSet", &mut env.mem) {
+        // A subclass has its own storage.
+        let host_object = Box::new(crate::objc::TrivialHostObject);
+        return env.objc.alloc_object(this, host_object, &mut env.mem);
+    }
     msg_class![env; _touchHLE_NSMutableSet allocWithZone:zone]
 }
 
 + (id)setWithObjects:(id)first_obj, ...args {
-    assert!(this == env.objc.get_known_class("NSMutableSet", &mut env.mem));
     let new: id = msg![env; this alloc];
     env.objc.borrow_mut::<SetHostObject>(new).dict = set_from_objects(env, first_obj, args);
     autorelease(env, new)
@@ -117,7 +119,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 // NSCopying implementation
 - (id)copyWithZone:(NSZonePtr)_zone {
-    todo!(); // TODO: this should produce an immutable copy
+    let objects: id = msg![env; this allObjects];
+    let new: id = msg_class![env; NSSet alloc];
+    msg![env; new initWithArray:objects]
+}
+
+- (id)initWithCapacity:(NSUInteger)_capacity {
+    msg![env; this init]
 }
 
 @end

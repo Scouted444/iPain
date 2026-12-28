@@ -130,12 +130,11 @@ pub const CLASSES: ClassExports = objc_classes! {
     if msg![env; url isFileURL] {
         let ns_path: id = msg![env; url path];
         let path = to_rust_string(env, ns_path);
-        assert!(path.starts_with("/")); // TODO
+        log_dbg!("initWithContentsOfURL: {}", path);
         msg![env; this initWithContentsOfFile:ns_path]
     } else {
         let absolute_str: id = msg![env; url absoluteString];
         let path = to_rust_string(env, absolute_str);
-        assert!(path.starts_with("http"));
         log!("TODO: ignoring [(NSData*){:?} initWithContentsOfURL:{:?}]", this, path);
         release(env, this);
         nil
@@ -324,7 +323,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (MutVoidPtr)mutableBytes {
     let host_obj = env.objc.borrow_mut::<NSDataHostObject>(this);
-    assert!(host_obj.length != 0);
     host_obj.bytes
 }
 

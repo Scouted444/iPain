@@ -109,7 +109,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 + (())sleepUntilDate:(id)date { // NSDate *
     let ti: NSTimeInterval = msg![env; date timeIntervalSinceNow];
-    assert!(ti >= 0.0); // TODO
+    let ti = ti.max(0.0);
     msg![env; this sleepForTimeInterval:ti]
 }
 
@@ -117,6 +117,20 @@ pub const CLASSES: ClassExports = objc_classes! {
                      toTarget:(id)target
                    withObject:(id)object {
     detach_new_thread_inner(env, selector, target, object, /* tolerate_type_mismatch: */ false)
+}
+
++ (id)mainThread {
+    let current = env.current_thread;
+    env.current_thread = 0;
+    let pthread = pthread_self(env);
+    env.current_thread = current;
+    if let Some(&thread) = State::get(env).ns_threads.get(&pthread) {
+        return thread;
+    }
+    let thread: id = msg![env; this alloc];
+    let thread: id = msg![env; thread init];
+    State::get(env).ns_threads.insert(pthread, thread);
+    thread
 }
 
 + (bool)isMainThread {
@@ -136,6 +150,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())start {
+    if !env.objc.borrow::<NSThreadHostObject>(this).owned {
+        // It has to live until it's finished.
+        retain(env, this);
+        env.objc.borrow_mut::<NSThreadHostObject>(this).owned = true;
+    }
     let symb = "__touchHLE_NSThreadInvocationHelper";
     let hf: HostFunction = &(_touchHLE_NSThreadInvocationHelper as fn(&mut Environment, _) -> _);
     let gf = env
@@ -170,6 +189,9 @@ pub const CLASSES: ClassExports = objc_classes! {
         tolerate_type_mismatch,
         ..
     } = env.objc.borrow(this);
+    if selector.is_none() {
+        return;
+    }
     if tolerate_type_mismatch {
         () = msg_send_no_type_checking(env, (target, selector.unwrap(), object));
     } else {
@@ -199,10 +221,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (bool)setThreadPriority:(f64)priority {
     todo_objc_setter!(this, priority);
     true
-}
-
-- (())setName:(id)name { // NSString *
-    todo_objc_setter!(this, name);
 }
 
 // "To change the stack size, you must set this property before starting your

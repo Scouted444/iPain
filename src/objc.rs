@@ -21,7 +21,7 @@
 use crate::dyld::{export_c_func, export_c_func_aliased, ConstantExports, FunctionExports, HostConstant, HostDylib};
 use crate::objc::messages::ThreadInitializer;
 use crate::MutexId;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod arc;
 pub mod blocks;
@@ -35,7 +35,7 @@ mod selectors;
 mod synchronization;
 
 pub use arc::begin_dealloc;
-pub use classes::{objc_classes, Class, ClassExports, ClassTemplate};
+pub use classes::{objc_classes, objc_getClass, Class, ClassExports, ClassTemplate};
 pub use messages::{
     autorelease, msg, msg_class, msg_send, msg_send_no_initialize, msg_send_no_type_checking,
     msg_send_super2, msg_super, objc_super, release, retain,
@@ -49,7 +49,7 @@ pub use selectors::{selector, SEL};
 
 use classes::{
     class_getInstanceSize, class_getMethodImplementation, class_getProperty, class_getSuperclass,
-    class_replaceMethod, objc_getClass, objc_readClassPair, _objc_realizeClassFromSwift, ClassHostObject, FakeClass, UnimplementedClass,
+    class_replaceMethod, objc_readClassPair, _objc_realizeClassFromSwift, ClassHostObject, FakeClass, UnimplementedClass,
 };
 pub(crate) use messages::objc_msgSend;
 use messages::{app_msgSend, app_msgSendSuper, app_msgSendSuper2, app_msgSend_stret, MsgSendSignature, MsgSendSuperSignature};
@@ -64,6 +64,13 @@ use synchronization::{objc_sync_enter, objc_sync_exit};
 ///
 /// [fossil type]: https://en.wiktionary.org/wiki/fossil_word
 pub type NSZonePtr = crate::mem::MutVoidPtr;
+
+/// See [ObjC::load_methods].
+pub(crate) struct LoadMethod {
+    pub class: Class,
+    pub function: crate::abi::GuestFunction,
+    pub is_category: bool,
+}
 
 /// Main type holding Objective-C runtime state.
 pub struct ObjC {
@@ -93,6 +100,11 @@ pub struct ObjC {
     /// Type information isn't part of the `objc_msgSend` ABI, so an alternative
     /// channel is needed.
     message_type_info: Option<(std::any::TypeId, &'static str)>,
+    /// Which missing methods a class has been asked to add.
+    resolved_methods: HashSet<(Class, SEL)>,
+    /// `+load` methods that weren't called yet. A category doesn't replace the
+    /// one of its class, all of them get called.
+    pub(crate) load_methods: Vec<LoadMethod>,
     /// Whether the message that's about to be sent comes from the app itself.
     message_from_app: bool,
 
@@ -114,6 +126,8 @@ impl ObjC {
             initializer_threads: HashMap::new(),
             message_type_info: None,
             message_from_app: false,
+            resolved_methods: HashSet::new(),
+            load_methods: Vec::new(),
             arc: Default::default(),
             runtime: Default::default(),
             class_name_cstrs: HashMap::new(),

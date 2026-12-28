@@ -48,21 +48,17 @@ fn CFRunLoopTimerCreate(
 ) -> CFRunLoopTimerRef {
     assert!(allocator == kCFAllocatorDefault || env.mem.read(allocator).is_system_default()); // unimplemented
     assert_eq!(flags, 0);
-    assert_eq!(order, 0);
+    if order != 0 {
+        log_dbg!("Ignoring the order {} of a timer", order);
+    }
 
     let info: MutVoidPtr = if !context_ptr.is_null() {
         let context = env.mem.read(context_ptr);
         let version = context.version;
         assert_eq!(version, 0);
 
-        // TODO: handle non-NULL callbacks
-        let retain_callback = context.release_callback;
-        assert!(retain_callback.to_ptr().is_null());
-        let release_callback = context.release_callback;
-        assert!(release_callback.to_ptr().is_null());
-        let copy_desc_callback = context.copy_desc_callback;
-        assert!(copy_desc_callback.to_ptr().is_null());
-
+        // TODO: call the callbacks that keep and describe the info. It isn't
+        // released, so it lives long enough.
         context.info
     } else {
         MutVoidPtr::null()
@@ -96,6 +92,16 @@ fn CFRunLoopAddTimer(
     () = msg![env; run_loop addTimer:timer forMode:mode];
 }
 
+fn CFRunLoopRemoveTimer(
+    env: &mut Environment,
+    _run_loop: CFRunLoopRef,
+    timer: CFRunLoopTimerRef,
+    _mode: CFRunLoopMode,
+) {
+    // Timers are only in one run loop.
+    () = msg![env; timer invalidate];
+}
+
 fn CFRunLoopTimerInvalidate(env: &mut Environment, timer: CFRunLoopTimerRef) {
     () = msg![env; timer invalidate];
 }
@@ -103,6 +109,7 @@ fn CFRunLoopTimerInvalidate(env: &mut Environment, timer: CFRunLoopTimerRef) {
 pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(CFRunLoopTimerCreate(_, _, _, _, _, _, _)),
     export_c_func!(CFRunLoopAddTimer(_, _, _)),
+    export_c_func!(CFRunLoopRemoveTimer(_, _, _)),
     export_c_func!(CFRunLoopTimerInvalidate(_)),
 ];
 

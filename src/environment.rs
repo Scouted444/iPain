@@ -704,60 +704,8 @@ impl Environment {
                     // it some room.
                     env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;
 
-                    // Call `+load` method on classes where it's defined.
-                    // TODO: `+load` methods from our image should take priority
-                    // over frameworks ones.
-                    // TODO: a category `+load` method should be called after
-                    // the class's own +load method.
-                    // Note: `+load` is sent without triggering `+initialize`,
-                    // matching the runtime's guarantee that `+load` runs first.
-                    let mut to_be_loaded = Vec::new();
-                    let mut processed = HashSet::new();
-                    let load_sel: objc::SEL = env
-                        .objc
-                        .register_host_selector("load".to_string(), &mut env.mem);
-                    for (class_name, &class) in env.objc.all_classes() {
-                        if processed.contains(&class) {
-                            continue;
-                        }
-                        if env.objc.is_unimplemented_class(class) || env.objc.is_fake_class(class) {
-                            continue;
-                        }
-                        if env.bins.iter().any(|bin| {
-                            bin.info64.as_ref().is_some_and(|info| {
-                                info.deferred
-                                    && (info.load_addr..bin.last_segment_end)
-                                        .contains(&class.to_bits())
-                            })
-                        }) {
-                            continue;
-                        }
-                        if env
-                            .objc
-                            .object_has_uninherited_method(&env.mem, class, load_sel)
-                        {
-                            log_dbg!("Calling +load on inheritance chain of {} class", class_name);
-                            let mut inherited = Vec::new();
-                            let mut curr_class = class;
-                            while curr_class != objc::nil
-                                && !env.objc.is_unimplemented_class(curr_class)
-                                && !env.objc.is_fake_class(curr_class)
-                            {
-                                if !processed.contains(&curr_class)
-                                    && env.objc.object_has_uninherited_method(
-                                        &env.mem, curr_class, load_sel,
-                                    )
-                                {
-                                    inherited.push(curr_class);
-                                    processed.insert(curr_class);
-                                }
-                                curr_class = env.objc.get_superclass(curr_class);
-                            }
-                            to_be_loaded.extend(inherited.into_iter().rev());
-                        }
-                    }
-                    for &class in &to_be_loaded {
-                        () = objc::msg_send_no_initialize(env, (class, load_sel));
+                    if !crate::abi64::is_64bit() {
+                        env.run_all_load_methods();
                     }
 
                     // Static initializers for libraries must be run before
@@ -765,6 +713,7 @@ impl Environment {
                     if crate::abi64::is_64bit() {
                         let block = env.mem.calloc(THREAD_BLOCK_SIZE);
                         env.cpu.set_thread_block(block.to_bits());
+                        crate::modern::constants::register_constant_objects(env);
                     }
 
                     let mut order = env.get_sorted_bin_indices().unwrap();
@@ -775,6 +724,7 @@ impl Environment {
                         _ => 2,
                     });
                     for bin_idx in order {
+                        env.run_load_methods(bin_idx);
                         env.run_static_initializers(bin_idx);
                     }
 
@@ -911,6 +861,103 @@ impl Environment {
         Ok(env)
     }
 
+    /// Call the `+load` methods of a library in a 64-bit app. This happens when
+    /// everything that it depends on has been initialized.
+    fn run_load_methods(&mut self, bin_idx: usize) {
+        let bin = &self.bins[bin_idx];
+        let Some(info) = &bin.info64 else {
+            return;
+        };
+        if info.deferred {
+            return;
+        }
+        let range = info.load_addr..bin.last_segment_end;
+        let (mut methods, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.objc.load_methods)
+            .into_iter()
+            .partition(|method| range.contains(&method.function.addr_without_thumb_bit()));
+        self.objc.load_methods = others;
+        // Superclasses come first, and categories last.
+        methods.sort_by_key(|method| {
+            let mut depth = 0;
+            let mut class = method.class;
+            while !method.is_category
+                && class != objc::nil
+                && !self.objc.is_unimplemented_class(class)
+                && !self.objc.is_fake_class(class)
+            {
+                class = self.objc.get_superclass(class);
+                depth += 1;
+            }
+            (method.is_category, depth)
+        });
+        let load_sel = self
+            .objc
+            .register_host_selector("load".to_string(), &mut self.mem);
+        for method in methods {
+            () = method
+                .function
+                .call_from_host(self, (method.class, load_sel));
+        }
+    }
+
+    fn run_all_load_methods(&mut self) {
+        // Call `+load` method on classes where it's defined.
+        // TODO: `+load` methods from our image should take priority
+        // over frameworks ones.
+        // TODO: a category `+load` method should be called after
+        // the class's own +load method.
+        // Note: `+load` is sent without triggering `+initialize`,
+        // matching the runtime's guarantee that `+load` runs first.
+        let mut to_be_loaded = Vec::new();
+        let mut processed = HashSet::new();
+        let load_sel: objc::SEL = self
+            .objc
+            .register_host_selector("load".to_string(), &mut self.mem);
+        for (class_name, &class) in self.objc.all_classes() {
+            if processed.contains(&class) {
+                continue;
+            }
+            if self.objc.is_unimplemented_class(class) || self.objc.is_fake_class(class) {
+                continue;
+            }
+            if self.bins.iter().any(|bin| {
+                bin.info64.as_ref().is_some_and(|info| {
+                    info.deferred
+                        && (info.load_addr..bin.last_segment_end)
+                            .contains(&class.to_bits())
+                })
+            }) {
+                continue;
+            }
+            if self
+                .objc
+                .object_has_uninherited_method(&self.mem, class, load_sel)
+            {
+                log_dbg!("Calling +load on inheritance chain of {} class", class_name);
+                let mut inherited = Vec::new();
+                let mut curr_class = class;
+                while curr_class != objc::nil
+                    && !self.objc.is_unimplemented_class(curr_class)
+                    && !self.objc.is_fake_class(curr_class)
+                {
+                    if !processed.contains(&curr_class)
+                        && self.objc.object_has_uninherited_method(
+                            &self.mem, curr_class, load_sel,
+                        )
+                    {
+                        inherited.push(curr_class);
+                        processed.insert(curr_class);
+                    }
+                    curr_class = self.objc.get_superclass(curr_class);
+                }
+                to_be_loaded.extend(inherited.into_iter().rev());
+            }
+        }
+        for &class in &to_be_loaded {
+            () = objc::msg_send_no_initialize(self, (class, load_sel));
+        }
+    }
+
     fn run_static_initializers(&mut self, bin_idx: usize) {
         let Some(bin) = self.bins.get(bin_idx) else {
             return;
@@ -963,37 +1010,7 @@ impl Environment {
         for path in self.bins[idx].dynamic_libraries.clone() {
             self.load_embedded_library(&path);
         }
-        let load_sel = self
-            .objc
-            .register_host_selector("load".to_string(), &mut self.mem);
-        let range = load_addr..self.bins[idx].last_segment_end;
-        let mut classes: Vec<objc::Class> = self
-            .objc
-            .all_classes()
-            .map(|(_, &class)| class)
-            .filter(|class| range.contains(&class.to_bits()))
-            .filter(|&class| {
-                !self.objc.is_unimplemented_class(class) && !self.objc.is_fake_class(class)
-            })
-            .collect();
-        // Superclasses come first
-        let depth = |mut class| {
-            let mut depth = 0;
-            while class != objc::nil && !self.objc.is_unimplemented_class(class) {
-                class = self.objc.get_superclass(class);
-                depth += 1;
-            }
-            depth
-        };
-        classes.sort_by_key(|&class| (depth(class), class.to_bits()));
-        for class in classes {
-            if self
-                .objc
-                .object_has_uninherited_method(&self.mem, class, load_sel)
-            {
-                () = objc::msg_send_no_initialize(self, (class, load_sel));
-            }
-        }
+        self.run_load_methods(idx);
         self.run_static_initializers(idx);
         Some(load_addr)
     }
@@ -1652,6 +1669,17 @@ impl Environment {
 
         if self.gdb_server.is_none() {
             let pc = self.cpu.regs()[cpu::Cpu::PC];
+            if crate::abi64::is_64bit() && pc < 0x1000 {
+                let caller = self.library_at(self.cpu.regs()[cpu::Cpu::LR]);
+                let caller = caller.unwrap_or("The app");
+                match self.missing_function_name() {
+                    Some(name) => panic!("{caller} called {name}, which iPain doesn't have"),
+                    None => {
+                        let how = self.describe_null_call();
+                        panic!("{caller} called a function that doesn't exist ({how})")
+                    }
+                }
+            }
             match self.library_at(pc) {
                 Some(name) => panic!("The app crashed in {name} ({error:?})"),
                 None => panic!("The app crashed ({error:?})"),
@@ -1660,6 +1688,78 @@ impl Environment {
 
         echo!("Debuggable error during CPU execution: {:?}.", error);
         self.enter_debugger(Some(error))
+    }
+
+    /// Find a function in the libraries of a 64-bit app.
+    pub fn guest_symbol(&self, symbol: &str) -> Option<GuestFunction> {
+        self.bins
+            .iter()
+            .find_map(|bin| bin.exported_symbols.get(symbol))
+            .map(|&addr| GuestFunction::from_addr_with_thumb_bit(addr))
+    }
+
+    /// For the log, if [Self::missing_function_name] doesn't know: the call and
+    /// the code it goes to.
+    fn describe_null_call(&self) -> String {
+        let words = |address: u32, count: u32| -> String {
+            (0..count)
+                .map(|i| {
+                    let at = mem::Ptr::from_bits(address.wrapping_add(i * 4));
+                    match self.mem.get_bytes_fallible(at, 4) {
+                        Some(bytes) => {
+                            format!("{:08x} ", u32::from_le_bytes(bytes.try_into().unwrap()))
+                        }
+                        None => "? ".to_string(),
+                    }
+                })
+                .collect()
+        };
+        let caller = self.cpu.regs()[cpu::Cpu::LR].wrapping_sub(4);
+        let call = words(caller, 1);
+        let target = match u32::from_str_radix(call.trim(), 16) {
+            Ok(call) if call >> 26 == 0b100101 => {
+                words(caller.wrapping_add_signed((call << 6) as i32 >> 4), 6)
+            }
+            _ => String::new(),
+        };
+        format!("{call}at {caller:#x}: {target}").trim_end().to_string()
+    }
+
+    /// If the app tried to call a function that doesn't exist, find out which
+    /// one it was. The code in the app looks like this:
+    ///
+    /// ```text
+    /// caller: bl stub
+    /// stub:   adrp x16, page; ldr x16, [x16, offset]; br x16
+    /// ```
+    fn missing_function_name(&self) -> Option<&str> {
+        let read = |address: u32| -> Option<u32> {
+            let bytes = self
+                .mem
+                .get_bytes_fallible(mem::Ptr::from_bits(address), 4)?;
+            Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+        };
+        let caller = self.cpu.regs()[cpu::Cpu::LR].checked_sub(4)?;
+        let call = read(caller)?;
+        if call >> 26 != 0b100101 {
+            return None;
+        }
+        let stub = caller.wrapping_add_signed((call << 6) as i32 >> 4);
+        let (page, load) = (read(stub)?, read(stub + 4)?);
+        if page >> 31 != 1 || (page >> 24) & 0x1f != 0b10000 || load >> 22 != 0b1111100101 {
+            return None;
+        }
+        let pages = (((page >> 5) & 0x7ffff) << 2) | ((page >> 29) & 3);
+        let pages = (pages << 11) as i32 >> 11;
+        let pointer = (stub & !0xfff)
+            .wrapping_add_signed(pages << 12)
+            .wrapping_add(((load >> 10) & 0xfff) * 8);
+        self.bins
+            .iter()
+            .filter_map(|bin| bin.info64.as_ref())
+            .flat_map(|info| &info.binds)
+            .find(|bind| bind.addr == pointer)
+            .map(|bind| bind.symbol.strip_prefix('_').unwrap_or(&bind.symbol))
     }
 
     /// The name of the executable or library that an address belongs to.
@@ -1931,7 +2031,8 @@ impl Environment {
                             let time = SystemTime::now()
                                 .duration_since(SystemTime::UNIX_EPOCH)
                                 .unwrap();
-                            if deadline <= time {
+                            // It needs the mutex to continue, even now.
+                            if deadline <= time && !self.mutex_state.mutex_is_locked(mutex) {
                                 log_dbg!(
                                     "Thread {} is timed out on cond var {:?}.",
                                     thread_id,
@@ -1940,14 +2041,18 @@ impl Environment {
                                 assert!(!host_cond.timed_out.contains(&thread_id));
                                 host_cond.timed_out.insert(thread_id);
 
-                                assert!(host_cond.waking.is_empty());
+                                host_cond.waking.retain(|&t| t != thread_id);
                                 host_cond.waiting.retain(|&t| t != thread_id);
 
-                                assert!(!self.mutex_state.mutex_is_locked(mutex));
                                 self.threads[thread_id].blocked_by = ThreadBlock::NotBlocked;
                                 self.relock_unblocked_mutex_for_thread(thread_id, mutex);
                                 return thread_id;
                             }
+                            let left = deadline.saturating_sub(time).max(Duration::from_millis(1));
+                            // It can be very far away.
+                            let when = Instant::now() + left.min(Duration::from_secs(3600));
+                            next_awakening =
+                                Some(next_awakening.map_or(when, |other| other.min(when)));
                         }
                     }
                     ThreadBlock::Joining(joinee_thread, ptr) => {
@@ -1989,10 +2094,16 @@ impl Environment {
                 }
             }
 
+            let (started, next_work) = crate::libc::dispatch::handle_other_queues(self);
+            if started {
+                continue;
+            }
+            let next_awakening = next_awakening.into_iter().chain(next_work).min();
+
             // All suitable threads are blocked and at least one is asleep.
             // Sleep until one of them wakes up.
             if let Some(next_awakening) = next_awakening {
-                let duration = next_awakening.duration_since(Instant::now());
+                let duration = next_awakening.saturating_duration_since(Instant::now());
                 log_dbg!("All threads blocked/asleep, sleeping for {:?}.", duration);
                 std::thread::sleep(duration);
                 // Try again, there should be some thread awake now (or

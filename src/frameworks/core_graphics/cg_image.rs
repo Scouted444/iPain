@@ -115,34 +115,25 @@ fn CGImageCreate(
         bytes_per_row,
         bitmap_info
     );
-    assert!(decode.is_null()); // TODO
-    assert_eq!(CGColorSpaceGetModel(env, colorspace), kCGColorSpaceModelRGB);
-    assert_eq!(bits_per_component, 8);
-    assert_eq!(bits_per_pixel, 32);
-    assert_eq!(width as u64 * 4, bytes_per_row as u64);
-
-    let mut pixels = cg_data_provider::borrow_bytes(env, provider).to_vec();
-    assert_eq!(pixels.len() as u64, width as u64 * height as u64 * 4);
-
-    let byte_order = bitmap_info & kCGBitmapByteOrderMask;
-    let alpha_info = bitmap_info & kCGBitmapAlphaInfoMask;
-    assert_eq!(alpha_info | byte_order, bitmap_info); // TODO
-    match byte_order {
-        kCGImageByteOrderDefault | kCGImageByteOrder32Big => {
-            assert_eq!(alpha_info, kCGImageAlphaPremultipliedLast); // TODO
-        }
-        kCGImageByteOrder32Little => {
-            // TODO: fix CGImageGetAlphaInfo()
-            assert_eq!(alpha_info, kCGImageAlphaNoneSkipFirst); // TODO
-            for chunk in pixels.as_chunks_mut::<4>().0 {
-                // XRGB in 32 little endian -> RGBX in 32 big endian
-                chunk.swap(0, 2);
-                // Assume opaque, even though it is undefined
-                chunk[3] = 0xFF;
-            }
-        }
-        _ => unimplemented!("{byte_order}"),
+    if !decode.is_null() {
+        log_once!("TODO: decode arrays of images");
     }
+    let is_gray = colorspace != nil
+        && CGColorSpaceGetModel(env, colorspace) == super::cg_color_space::kCGColorSpaceModelMonochrome;
+    let layout = PixelLayout::new(bitmap_info, is_gray, bits_per_component);
+    let Some(layout) = layout.filter(|layout| layout.bytes * 8 == bits_per_pixel) else {
+        log!(
+            "[missing] CGImageCreate() with {} bits per pixel and the format {:#x}, returning nil",
+            bits_per_pixel,
+            bitmap_info
+        );
+        return nil;
+    };
+    if provider == nil || bytes_per_row < width * layout.bytes {
+        return nil;
+    }
+    let bytes = cg_data_provider::borrow_bytes(env, provider);
+    let pixels = layout.to_rgba(bytes, width, height, bytes_per_row);
 
     let image = Image::from_pixel_vec(pixels, (width, height));
     from_image(env, image)
@@ -319,3 +310,113 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(CGImageGetBitsPerComponent(_)),
     export_c_func!(CGImageCreateWithImageInRect(_, _)),
 ];
+
+/// Where the channels of a pixel with 8 bits per channel are.
+#[derive(Copy, Clone)]
+pub struct PixelLayout {
+    pub bytes: GuestUSize,
+    pub rgb: [usize; 3],
+    pub alpha: Option<usize>,
+    is_premultiplied: bool,
+    is_only_alpha: bool,
+}
+impl PixelLayout {
+    /// Returns [None] for formats that aren't supported.
+    pub fn new(info: CGBitmapInfo, is_gray: bool, bits_per_component: GuestUSize) -> Option<Self> {
+        let byte_order = info & kCGBitmapByteOrderMask;
+        let alpha_info = info & kCGBitmapAlphaInfoMask;
+        if bits_per_component != 8 || alpha_info | byte_order != info {
+            return None;
+        }
+        let colors = if is_gray { 1 } else { 3 };
+        let (extra, first) = match alpha_info {
+            kCGImageAlphaNone => (0, false),
+            kCGImageAlphaPremultipliedLast | kCGImageAlphaLast | kCGImageAlphaNoneSkipLast => {
+                (1, false)
+            }
+            kCGImageAlphaPremultipliedFirst | kCGImageAlphaFirst | kCGImageAlphaNoneSkipFirst => {
+                (1, true)
+            }
+            kCGImageAlphaOnly => (0, false),
+            _ => return None,
+        };
+        let is_only_alpha = alpha_info == kCGImageAlphaOnly;
+        let bytes = if is_only_alpha { 1 } else { colors + extra };
+        let is_reversed = match byte_order {
+            kCGImageByteOrderDefault | kCGImageByteOrder32Big => false,
+            kCGImageByteOrder32Little if bytes == 4 => true,
+            _ if bytes == 1 => false,
+            _ => return None,
+        };
+        let place = |channel: usize| {
+            if is_reversed {
+                bytes - 1 - channel
+            } else {
+                channel
+            }
+        };
+        let start = first as usize;
+        let rgb = if is_gray || is_only_alpha {
+            [place(start); 3]
+        } else {
+            [place(start), place(start + 1), place(start + 2)]
+        };
+        let has_alpha = !matches!(
+            alpha_info,
+            kCGImageAlphaNone | kCGImageAlphaNoneSkipLast | kCGImageAlphaNoneSkipFirst
+        );
+        let alpha = has_alpha.then(|| {
+            if is_only_alpha {
+                0
+            } else {
+                place(if first { 0 } else { colors })
+            }
+        });
+        Some(PixelLayout {
+            bytes: bytes as GuestUSize,
+            rgb,
+            alpha,
+            is_premultiplied: matches!(
+                alpha_info,
+                kCGImageAlphaPremultipliedLast | kCGImageAlphaPremultipliedFirst
+            ),
+            is_only_alpha,
+        })
+    }
+
+    /// Convert to what [Image] uses. Pixels that `source` is too short for are
+    /// transparent.
+    pub fn to_rgba(
+        &self,
+        source: &[u8],
+        width: GuestUSize,
+        height: GuestUSize,
+        bytes_per_row: GuestUSize,
+    ) -> Vec<u8> {
+        let mut result = vec![0u8; width as usize * height as usize * 4];
+        let (width, row) = (width as usize, bytes_per_row as usize);
+        if width == 0 {
+            return result;
+        }
+        for (y, line) in result.chunks_exact_mut(width * 4).enumerate() {
+            let source = source.get(y * row..).unwrap_or(&[]);
+            let pixels = source.chunks_exact(self.bytes as usize);
+            for (pixel, from) in line.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                let alpha = self.alpha.map_or(255, |alpha| from[alpha]);
+                if self.is_only_alpha {
+                    *pixel = [0, 0, 0, alpha];
+                    continue;
+                }
+                for (to, &place) in pixel.iter_mut().zip(&self.rgb) {
+                    *to = if self.is_premultiplied || alpha == 255 {
+                        from[place]
+                    } else {
+                        ((from[place] as u32 * alpha as u32 + 127) / 255) as u8
+                    };
+                }
+                pixel[3] = alpha;
+            }
+        }
+        result
+    }
+}

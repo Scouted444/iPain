@@ -193,9 +193,10 @@ pub const CLASSES: ClassExports = objc_classes! {
         return nil;
     }
     let class: Class = msg![env; val class];
-    assert!(class != nil);
     let ns_data_class = env.objc.get_known_class("NSData", &mut env.mem);
-    assert!(env.objc.class_is_subclass_of(class, ns_data_class));
+    if !env.objc.class_is_subclass_of(class, ns_data_class) {
+        return nil;
+    }
     val
 }
 

@@ -808,8 +808,6 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
     let size: CGSize = msg![env; this sizeThatFits:old_size];
     msg![env; this setFrame:(CGRect { origin, size })]
 }
-- (())setAccessibilityIdentifier:(id)_identifier {}
-- (())setAccessibilityLabel:(id)_label {}
 - (())setIsAccessibilityElement:(bool)_is {}
 
 @end

@@ -346,17 +346,26 @@ fn enqueue(env: &mut Environment, queue: id, item: WorkItem) {
     spawn_workers_if_needed(env, queue);
 }
 
-/// For use by [crate::frameworks::foundation::ns_run_loop]: run everything that
-/// is waiting on the main queue. Returns the time at which this needs to be
-/// called again at the latest, if any.
-pub fn handle_main_queue(env: &mut Environment) -> Option<Instant> {
+/// Start what `dispatch_after()` and timers want to have done by now, on
+/// threads of the queues it's for. If `with_main` is false, work for the main
+/// queue is left alone. Returns whether there was something to start.
+fn start_due_work(env: &mut Environment, with_main: bool) -> bool {
     let now = Instant::now();
+    let mut started = false;
+    let is_wanted = |env: &Environment, queue: id| {
+        with_main
+            || !matches!(
+                env.objc.borrow::<QueueHostObject>(queue).kind,
+                QueueKind::Main
+            )
+    };
 
     // dispatch_after()
     let mut i = 0;
     let mut due = Vec::new();
     while i < state(env).delayed.len() {
-        if state(env).delayed[i].0 <= now {
+        let (when, queue, _) = state(env).delayed[i];
+        if when <= now && is_wanted(env, queue) {
             due.push(state(env).delayed.remove(i));
         } else {
             i += 1;
@@ -366,25 +375,81 @@ pub fn handle_main_queue(env: &mut Environment) -> Option<Instant> {
     for (_, queue, item) in due {
         enqueue(env, queue, item);
         release(env, queue);
+        started = true;
     }
 
     // Timer sources
     for source in state(env).sources.clone() {
-        let host_obj = env.objc.borrow_mut::<SourceHostObject>(source);
-        if host_obj.suspend_count > 0 || host_obj.next.is_none_or(|next| next > now) {
+        let host_obj = env.objc.borrow::<SourceHostObject>(source);
+        let queue = host_obj.queue;
+        if host_obj.suspend_count > 0
+            || host_obj.next.is_none_or(|next| next > now)
+            || !is_wanted(env, queue)
+        {
             continue;
         }
+        let host_obj = env.objc.borrow_mut::<SourceHostObject>(source);
         // Like the real thing, coalesce missed ticks.
         host_obj.next = host_obj.interval.map(|interval| {
             let next = host_obj.next.unwrap() + interval;
             next.max(now)
         });
-        let (queue, handler) = (host_obj.queue, host_obj.event_handler);
+        let handler = host_obj.event_handler;
         if handler != nil {
             let block = _Block_copy(env, handler);
             dispatch_work(env, queue, Work::Block(block), None);
+            started = true;
         }
     }
+    started
+}
+
+/// Time of the next thing [start_due_work] has to do, if any.
+fn next_due_work(env: &mut Environment, with_main: bool) -> Option<Instant> {
+    let mut times: Vec<(Instant, id)> = state(env)
+        .delayed
+        .iter()
+        .map(|&(when, queue, _)| (when, queue))
+        .collect();
+    for source in state(env).sources.clone() {
+        let host_obj = env.objc.borrow::<SourceHostObject>(source);
+        if let (true, Some(next)) = (host_obj.suspend_count <= 0, host_obj.next) {
+            times.push((next, host_obj.queue));
+        }
+    }
+    times
+        .into_iter()
+        .filter(|&(_, queue)| {
+            with_main
+                || !matches!(
+                    env.objc.borrow::<QueueHostObject>(queue).kind,
+                    QueueKind::Main
+                )
+        })
+        .map(|(when, _)| when)
+        .min()
+}
+
+/// For use by the scheduler, when every thread is waiting for something: the
+/// main thread might be waiting for delayed work on another queue, so its run
+/// loop can't be what starts that. Returns whether something was started, and
+/// otherwise when to try again, if ever.
+pub fn handle_other_queues(env: &mut Environment) -> (bool, Option<Instant>) {
+    if state(env).delayed.is_empty() && state(env).sources.is_empty() {
+        return (false, None);
+    }
+    if start_due_work(env, /* with_main: */ false) {
+        return (true, None);
+    }
+    (false, next_due_work(env, /* with_main: */ false))
+}
+
+/// For use by [crate::frameworks::foundation::ns_run_loop]: run everything that
+/// is waiting on the main queue. Returns the time at which this needs to be
+/// called again at the latest, if any.
+pub fn handle_main_queue(env: &mut Environment) -> Option<Instant> {
+    let now = Instant::now();
+    start_due_work(env, /* with_main: */ true);
 
     // Work added while handling this work has to wait for the next iteration,
     // so the app can still draw and handle events.
@@ -409,16 +474,7 @@ pub fn handle_main_queue(env: &mut Environment) -> Option<Instant> {
     {
         return Some(now);
     }
-    let sources = state(env).sources.clone();
-    let next_source = sources
-        .into_iter()
-        .filter_map(|source| {
-            let host_obj = env.objc.borrow::<SourceHostObject>(source);
-            (host_obj.suspend_count <= 0).then_some(host_obj.next)?
-        })
-        .min();
-    let next_delayed = state(env).delayed.iter().map(|&(when, ..)| when).min();
-    next_source.into_iter().chain(next_delayed).min()
+    next_due_work(env, /* with_main: */ true)
 }
 
 fn dispatch_work(env: &mut Environment, queue: id, work: Work, group: Option<id>) {

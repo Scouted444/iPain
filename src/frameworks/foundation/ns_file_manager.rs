@@ -60,8 +60,14 @@ fn NSSearchPathForDirectoriesInDomains(
     expand_tilde: bool,
 ) -> id {
     // TODO: other cases not implemented
-    assert!(domain_mask == NSUserDomainMask);
-    assert!(expand_tilde);
+    if domain_mask & NSUserDomainMask == 0 {
+        // Nothing outside of the app's own folders.
+        let none = ns_array::from_vec(env, vec![]);
+        return autorelease(env, none);
+    }
+    if !expand_tilde {
+        log_once!("TODO: NSSearchPathForDirectoriesInDomains() without expanding the tilde");
+    }
 
     let dir = match directory {
         NSApplicationDirectory => {
@@ -74,7 +80,16 @@ fn NSSearchPathForDirectoriesInDomains(
         NSDocumentDirectory => env.fs.home_directory().join("Documents"),
         NSLibraryDirectory => env.fs.home_directory().join("Library"),
         NSCachesDirectory => env.fs.home_directory().join("Library").join("Caches"),
-        _ => todo!("NSSearchPathDirectory {}", directory),
+        // NSApplicationSupportDirectory
+        14 => env
+            .fs
+            .home_directory()
+            .join("Library")
+            .join("Application Support"),
+        _ => {
+            log!("TODO: NSSearchPathDirectory {}", directory);
+            env.fs.home_directory().join("Library")
+        }
     };
     let dir = ns_string::from_rust_string(env, String::from(dir));
     let dir_list = ns_array::from_vec(env, vec![dir]);
@@ -175,7 +190,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (bool)createFileAtPath:(id)path // NSString*
                 contents:(id)data // NSData*
               attributes:(id)attributes { // NSDictionary*
-    assert!(attributes == nil); // TODO
+    if attributes != nil {
+        log_once!("TODO: attributes of new files");
+    }
     if data == nil {
         let empty: id = msg_class![env; NSData new];
         let res: bool = msg![env; empty writeToFile:path atomically:false];
@@ -202,7 +219,7 @@ pub const CLASSES: ClassExports = objc_classes! {
                         autorelease(env, error);
                         env.mem.write(out_error, error);
                     }
-                    _ => unimplemented!()
+                    _ => super::ns_error::write_cocoa_error(env, out_error, super::ns_error::FILE_WRITE_UNKNOWN),
                 }
             }
             false
@@ -219,9 +236,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     match env.fs.rename(GuestPath::new(&path), GuestPath::new(&toPath)) {
         Ok(()) => true,
         Err(_) => {
-            if !error.is_null() {
-               todo!(); // TODO: create an NSError if requested
-            }
+            super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_WRITE_UNKNOWN);
             false
         }
     }
@@ -240,7 +255,9 @@ pub const CLASSES: ClassExports = objc_classes! {
   withIntermediateDirectories:(bool)with_intermediates
                    attributes:(id)attributes // NSDictionary*
                         error:(MutPtr<id>)error { // NSError**
-    assert_eq!(attributes, nil); // TODO
+    if attributes != nil {
+        log_once!("TODO: attributes of new directories");
+    }
 
     let path_str = ns_string::to_rust_string(env, path); // TODO: avoid copy
     let res = if with_intermediates {
@@ -254,7 +271,7 @@ pub const CLASSES: ClassExports = objc_classes! {
             true
         }
         Err(err) => {
-            assert!(error.is_null()); // TODO
+            super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_WRITE_UNKNOWN);
             log!(
                 "Warning: createDirectoryAtPath {} failed with {:?}, returning false",
                 path_str,
@@ -298,8 +315,8 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (id)contentsOfDirectoryAtPath:(id)path /* NSString* */
                           error:(MutPtr<id>)error { // NSError**
     let contents: id = msg![env; this directoryContentsAtPath:path];
-    if contents == nil && !error.is_null() {
-        todo!(); // TODO: create an NSError if requested
+    if contents == nil {
+        super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_READ_NO_SUCH_FILE);
     }
     contents
 }
@@ -349,8 +366,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)contentsAtPath:(id)path { // NSString *
     // TODO: return nil if path is directory
-    // TODO: handle non-absolute paths?
-    assert!(msg![env; path isAbsolutePath]);
+    if path == nil {
+        return nil;
+    }
     msg_class![env; NSData dataWithContentsOfFile:path]
 }
 
@@ -362,12 +380,12 @@ pub const CLASSES: ClassExports = objc_classes! {
     let data = match env.fs.read(GuestPath::new(src.as_ref())) {
         Ok(d) => d,
         Err(_) => {
-            assert!(error.is_null()); // TODO
+            super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_READ_NO_SUCH_FILE);
             return false;
         }
     };
     if env.fs.write(GuestPath::new(dst.as_ref()), &data).is_err() {
-        assert!(error.is_null()); // TODO
+        super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_WRITE_UNKNOWN);
         return false;
     }
     true
@@ -375,7 +393,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (ConstPtr<u8>)fileSystemRepresentationWithPath:(id)path { // NSString*
     let length: NSUInteger = msg![env; path length];
-    assert!(length > 0);
+    if length == 0 {
+        return ConstPtr::null();
+    }
     // TODO: throw an exception if conversion fails
     msg![env; path UTF8String]
 }
@@ -395,8 +415,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)attributesOfItemAtPath:(id)path // NSString *
                        error:(MutPtr<id>)error { // NSError **
-    assert!(error.is_null()); // TODO
-
     // TODO: other attributes
     log_once!("Warning: NSFileManager attributesOfItemAtPath:error: returns only NSFileType, NSFileModificationDate and NSFileSize attributes!");
 
@@ -405,26 +423,32 @@ pub const CLASSES: ClassExports = objc_classes! {
     log_dbg!("[(NSFileManager *){:?} attributesOfItemAtPath:{} error:{:?}]", this, path, error);
     let guest_path = GuestPath::new(&path);
 
-    file_attributes_common(env, guest_path)
+    let attributes = file_attributes_common(env, guest_path);
+    if attributes == nil {
+        super::ns_error::write_cocoa_error(env, error, super::ns_error::FILE_READ_NO_SUCH_FILE);
+    }
+    attributes
 }
 
 - (id)attributesOfFileSystemForPath:(id)_path
-                              error:(MutPtr<id>)error {
+                              error:(MutPtr<id>)_error {
     // TODO: other attributes
-    log_once!("Warning: NSFileManager attributesOfFileSystemForPath:error: returns only NSFileSystemFreeSize attribute!");
-
-    assert!(error.is_null()); // TODO
+    log_once!("Warning: NSFileManager attributesOfFileSystemForPath:error: returns only its sizes!");
 
     let dict = msg_class![env; NSMutableDictionary new];
 
-    // Reporting 1 Gb of free space should be enough
+    // Reporting 16 Gb of free space should be enough
     // TODO: unify with `statfs`
     // TODO: account for path
-    let size: u64 = 1024 * 1024 * 1024;
+    let size: u64 = 16 * 1024 * 1024 * 1024;
     let size_num: id = msg_class![env; NSNumber numberWithUnsignedLongLong:size];
 
     let fs_free_size_key = get_static_str(env, NSFileSystemFreeSize);
     () = msg![env; dict setObject:size_num forKey:fs_free_size_key];
+    let size: u64 = 64 * 1024 * 1024 * 1024;
+    let size_num: id = msg_class![env; NSNumber numberWithUnsignedLongLong:size];
+    let fs_size_key = get_static_str(env, "NSFileSystemSize");
+    () = msg![env; dict setObject:size_num forKey:fs_size_key];
 
     let dict_imm = msg![env; dict copy];
     release(env, dict);

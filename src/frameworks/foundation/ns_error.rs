@@ -6,9 +6,11 @@
 
 use crate::dyld::{ConstantExports, HostConstant};
 use crate::frameworks::foundation::{ns_string, NSInteger};
+use crate::mem::MutPtr;
 use crate::objc::{
-    autorelease, id, msg, nil, objc_classes, release, retain, ClassExports, HostObject, NSZonePtr,
+    autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject, NSZonePtr,
 };
+use crate::Environment;
 
 /// `NSString*`
 pub type NSErrorDomain = id;
@@ -119,3 +121,17 @@ pub const CONSTANTS: ConstantExports = &[
         HostConstant::NSString(NSOSStatusErrorDomain),
     ),
 ];
+
+/// Give an app an error of `NSCocoaErrorDomain`, if it wants one.
+pub fn write_cocoa_error(env: &mut Environment, out_error: MutPtr<id>, code: NSInteger) {
+    if out_error.is_null() {
+        return;
+    }
+    let domain = super::ns_string::get_static_str(env, NSCocoaErrorDomain);
+    let error: id = msg_class![env; NSError errorWithDomain:domain code:code userInfo:nil];
+    env.mem.write(out_error, error);
+}
+pub const FILE_READ_UNKNOWN: NSInteger = 256;
+pub const FILE_READ_NO_SUCH_FILE: NSInteger = 260;
+pub const FILE_WRITE_UNKNOWN: NSInteger = 512;
+pub const PROPERTY_LIST_READ_CORRUPT: NSInteger = 3840;

@@ -20,7 +20,7 @@ use crate::objc::{
 use crate::Environment;
 use plist::Value;
 use std::io::Cursor;
-use std::ops::Add;
+use std::ops::{Add, Sub};
 use std::time::{Duration, SystemTime};
 
 pub type NSPropertyListMutabilityOptions = NSUInteger;
@@ -41,18 +41,46 @@ pub const CLASSES: ClassExports = objc_classes! {
 + (id)dataFromPropertyList:(id)plist
                     format:(NSPropertyListFormat)format
                 errorDescription:(MutPtr<id>)error_string { // NSString **
-    assert_eq!(format, NSPropertyListBinaryFormat_v1_0); // TODO
-    assert!(error_string.is_null()); // TODO
-
+    if !error_string.is_null() {
+        env.mem.write(error_string, nil);
+    }
     let value = serialize_plist(env, plist);
     log_dbg!("dataFromPropertyList value {:?}", value);
     let mut buf = Vec::new();
-    value.to_writer_binary(&mut buf).unwrap();
+    if format == NSPropertyListBinaryFormat_v1_0 {
+        value.to_writer_binary(&mut buf).unwrap();
+    } else {
+        value.to_writer_xml(&mut buf).unwrap();
+    }
     let len: u32 = buf.len().try_into().unwrap();
     log_dbg!("dataFromPropertyList buf len {}", len);
     let ptr = env.mem.alloc(len);
     env.mem.bytes_at_mut(ptr.cast(), len).copy_from_slice(&buf[..]);
     msg_class![env; NSData dataWithBytesNoCopy:ptr length:len]
+}
+
++ (id)dataWithPropertyList:(id)plist
+                    format:(NSPropertyListFormat)format
+                   options:(NSUInteger)_options
+                     error:(MutPtr<id>)_error { // NSError **
+    let null = MutPtr::<id>::null();
+    msg![env; this dataFromPropertyList:plist format:format errorDescription:null]
+}
+
++ (id)propertyListWithData:(id)data // NSData *
+                   options:(NSPropertyListMutabilityOptions)options
+                    format:(MutPtr<NSPropertyListFormat>)format
+                     error:(MutPtr<id>)error { // NSError **
+    let null = MutPtr::<id>::null();
+    let result: id = if data == nil {
+        nil
+    } else {
+        msg![env; this propertyListFromData:data mutabilityOption:options format:format errorDescription:null]
+    };
+    if result == nil {
+        super::ns_error::write_cocoa_error(env, error, super::ns_error::PROPERTY_LIST_READ_CORRUPT);
+    }
+    result
 }
 
 + (id)propertyListFromData:(id)data // NSData *
@@ -62,7 +90,6 @@ pub const CLASSES: ClassExports = objc_classes! {
     let slice = ns_data::to_rust_slice(env, data);
 
     if let Ok(root) = Value::from_reader_xml(Cursor::new(slice)) {
-        assert!(root.as_array().is_some() || root.as_dictionary().is_some());
         if !format.is_null() {
             env.mem.write(format, NSPropertyListXMLFormat_v1_0);
         }
@@ -71,7 +98,6 @@ pub const CLASSES: ClassExports = objc_classes! {
     }
 
     if let Ok(root) = Value::from_reader(Cursor::new(slice)) {
-        assert!(root.as_array().is_some() || root.as_dictionary().is_some());
         if !format.is_null() {
             env.mem.write(format, NSPropertyListBinaryFormat_v1_0);
         }
@@ -195,7 +221,10 @@ fn deserialize_plist(
         }
         Value::Date(date_val) => {
             let time: SystemTime = (*date_val).into();
-            let time_interval = time.duration_since(apple_epoch()).unwrap().as_secs_f64();
+            let time_interval = match time.duration_since(apple_epoch()) {
+                Ok(duration) => duration.as_secs_f64(),
+                Err(error) => -error.duration().as_secs_f64(),
+            };
             let date: id = msg_class![env; NSDate alloc];
             msg![env; date initWithTimeIntervalSinceReferenceDate:time_interval]
         }
@@ -298,7 +327,8 @@ fn serialize_plist(env: &mut Environment, plist: id) -> Value {
             NSNumberHostObject::LongLong(ll) => Value::from(*ll),
             NSNumberHostObject::Short(s) => Value::from(*s),
             NSNumberHostObject::Char(c) => Value::from(*c),
-            _ => todo!("num {:?}", num),
+            NSNumberHostObject::UnsignedLongLong(ull) => Value::from(*ull),
+            _ => Value::from(num.as_long_long()),
         }
     } else if class == env.objc.get_known_class("NSData", &mut env.mem) {
         let data = env.objc.borrow::<NSDataHostObject>(plist);
@@ -306,7 +336,12 @@ fn serialize_plist(env: &mut Environment, plist: id) -> Value {
         Value::Data(buffer_slice.to_vec())
     } else if class == env.objc.get_known_class("NSDate", &mut env.mem) {
         let date = env.objc.borrow::<NSDateHostObject>(plist);
-        let time = apple_epoch().add(Duration::from_secs_f64(date.time_interval));
+        let interval = Duration::from_secs_f64(date.time_interval.abs());
+        let time = if date.time_interval < 0.0 {
+            apple_epoch().sub(interval)
+        } else {
+            apple_epoch().add(interval)
+        };
         Value::Date(time.into())
     } else {
         unimplemented!("class {}", env.objc.get_class_name(class))

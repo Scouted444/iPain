@@ -28,6 +28,8 @@ use crate::Environment;
 struct NSKeyedArchiverHostObject {
     plist: Dictionary,
     encoded_data: id, // NSData *
+    /// Where to put the archive too, or nil.
+    target: id, // NSMutableData *
     current_key: Option<Uid>,
     /// map of id => Uid
     already_archived: HashMap<id, Uid>,
@@ -54,6 +56,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     env.objc.alloc_object(this, Box::new(NSKeyedArchiverHostObject {
         plist,
         encoded_data: nil,
+        target: nil,
         current_key: None,
         already_archived
     }), &mut env.mem)
@@ -86,8 +89,67 @@ pub const CLASSES: ClassExports = objc_classes! {
          forKey:(id)key {
     let key = normalize_key(env, key);
     let scope = get_value_to_encode_for_current_key(env, this);
-    assert!(!scope.contains_key(&key));
     scope.insert(key, Value::Integer(val.into()));
+}
+
+- (())encodeBool:(bool)val
+         forKey:(id)key {
+    let key = normalize_key(env, key);
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert(key, Value::Boolean(val));
+}
+- (())encodeDouble:(f64)val
+         forKey:(id)key {
+    let key = normalize_key(env, key);
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert(key, Value::Real(val));
+}
+- (())encodeFloat:(f32)val
+         forKey:(id)key {
+    let key = normalize_key(env, key);
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert(key, Value::Real(val.into()));
+}
+- (())encodeInt32:(i32)val
+         forKey:(id)key {
+    let key = normalize_key(env, key);
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert(key, Value::Integer(val.into()));
+}
+- (())encodeInt64:(i64)val
+         forKey:(id)key {
+    let key = normalize_key(env, key);
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert(key, Value::Integer(val.into()));
+}
+- (())encodeConditionalObject:(id)object
+                       forKey:(id)key {
+    // Only a reference if something else archives the object. Objects that come
+    // later don't count, which is less than iOS does.
+    let host_object = env.objc.borrow::<NSKeyedArchiverHostObject>(this);
+    let object = if host_object.already_archived.contains_key(&object) { object } else { nil };
+    let key = normalize_key(env, key);
+    encode_object_for_key(env, this, object, key);
+}
+// For the support library: archive an array as the "NS.objects" of the object
+// that is being archived.
+- (())_ipain_encodeCurrentObjects:(id)array {
+    let count: NSUInteger = msg![env; array count];
+    let mut uids = Vec::new();
+    for i in 0..count {
+        let object: id = msg![env; array objectAtIndex:i];
+        uids.push(Value::Uid(encode_object(env, this, object)));
+    }
+    let scope = get_value_to_encode_for_current_key(env, this);
+    scope.insert("NS.objects".to_string(), Value::Array(uids));
+}
+- (id)initRequiringSecureCoding:(bool)_required {
+    msg![env; this init]
+}
+- (id)initForWritingWithMutableData:(id)data { // NSMutableData *
+    retain(env, data);
+    env.objc.borrow_mut::<NSKeyedArchiverHostObject>(this).target = data;
+    this
 }
 
 - (())encodeBytes:(ConstPtr<u8>)bytes
@@ -96,11 +158,13 @@ pub const CLASSES: ClassExports = objc_classes! {
     let key = normalize_key(env, key);
     let data = env.mem.bytes_at(bytes.cast(), length).to_vec();
     let scope = get_value_to_encode_for_current_key(env, this);
-    assert!(!scope.contains_key(&key));
     scope.insert(key, Value::Data(data));
 }
 
 - (())finishEncoding {
+    if env.objc.borrow::<NSKeyedArchiverHostObject>(this).encoded_data != nil {
+        return;
+    }
     let plist = &env.objc.borrow::<NSKeyedArchiverHostObject>(this).plist;
     let mut buffer = Vec::new();
     let cursor = Cursor::new(&mut buffer);
@@ -111,6 +175,10 @@ pub const CLASSES: ClassExports = objc_classes! {
     let encoded_data: id = msg_class![env; NSData dataWithBytesNoCopy:guest_buffer length:len];
     env.objc.borrow_mut::<NSKeyedArchiverHostObject>(this).encoded_data = encoded_data;
     retain(env, encoded_data);
+    let target = env.objc.borrow::<NSKeyedArchiverHostObject>(this).target;
+    if target != nil {
+        () = msg![env; target setData:encoded_data];
+    }
 }
 
 - (id)encodedData {
@@ -121,8 +189,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())dealloc {
-    let NSKeyedArchiverHostObject { encoded_data, .. } = *env.objc.borrow::<NSKeyedArchiverHostObject>(this);
+    let NSKeyedArchiverHostObject { encoded_data, target, .. } = *env.objc.borrow::<NSKeyedArchiverHostObject>(this);
     release(env, encoded_data);
+    release(env, target);
     env.objc.dealloc_object(this, &mut env.mem);
 }
 
@@ -133,7 +202,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 fn normalize_key(env: &mut Environment, key: id) -> String {
     assert_ne!(key, nil);
     let key = to_rust_string(env, key);
-    assert!(!key.starts_with('$')); // TODO: Mangle keys with $ prefix
+    if key.starts_with('$') {
+        return format!("${key}");
+    }
     key.to_string()
 }
 
@@ -256,6 +327,5 @@ pub fn encode_object(env: &mut Environment, archiver: id, object: id) -> Uid {
 fn encode_object_for_key(env: &mut Environment, archiver: id, object: id, normalized_key: String) {
     let uid = encode_object(env, archiver, object);
     let scope = get_value_to_encode_for_current_key(env, archiver);
-    assert!(!scope.contains_key(&normalized_key));
     scope.insert(normalized_key, Value::Uid(uid));
 }

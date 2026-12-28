@@ -151,6 +151,72 @@ fn find_method_owner(env: &Environment, mut class: Class, sel: SEL) -> Option<Cl
     None
 }
 
+/// Turn the Rust type of a method, like `(bool, (Ptr<objc_object>, SEL, u32))`,
+/// into the kind of description that Objective-C methods have.
+fn encode_types(name: &str) -> Vec<u8> {
+    let mut types = Vec::new();
+    let mut depth = 0;
+    let mut part = String::new();
+    // The parts are the return type and the arguments, at two levels.
+    for c in name.chars() {
+        match c {
+            '<' | '[' => depth += 1,
+            '>' | ']' => depth -= 1,
+            _ => (),
+        }
+        if depth == 0 && c == '(' && part.trim().is_empty() {
+            part.clear();
+            part.push(' ');
+            continue;
+        }
+        if depth == 0 && (c == ',' || c == ')') {
+            if !part.trim().is_empty() {
+                types.push(std::mem::take(&mut part).trim().to_string());
+            } else if c == ')' && types.is_empty() {
+                types.push("()".to_string());
+            }
+            part.clear();
+            continue;
+        }
+        part.push(c);
+    }
+    let mut encoded = Vec::new();
+    for part in types {
+        let is_pointer = part.contains("Ptr<");
+        let last = part.rsplit("::").next().unwrap_or(&part);
+        encoded.extend_from_slice(match last {
+            _ if is_pointer && part.contains("objc_object") => {
+                if part.matches("Ptr<").count() > 1 {
+                    b"^@".as_slice()
+                } else {
+                    b"@"
+                }
+            }
+            _ if is_pointer => b"^v",
+            "()" => b"v",
+            "SEL" => b":",
+            "bool" => b"B",
+            "i8" => b"c",
+            "u8" => b"C",
+            "i16" => b"s",
+            "u16" => b"S",
+            // NSInteger is much more common than int.
+            "i32" | "i64" => b"q",
+            "u32" | "u64" => b"Q",
+            "f32" | "f64" => b"d",
+            "CGPoint" => b"{CGPoint=dd}",
+            "CGSize" => b"{CGSize=dd}",
+            "CGRect" => b"{CGRect={CGPoint=dd}{CGSize=dd}}",
+            "CGAffineTransform" => b"{CGAffineTransform=dddddd}",
+            "UIEdgeInsets" => b"{UIEdgeInsets=dddd}",
+            "NSRange" => b"{_NSRange=QQ}",
+            "GuestFunction" => b"^?",
+            _ => b"^v",
+        });
+    }
+    encoded
+}
+
 fn method_for(env: &mut Environment, class: Class, sel: SEL) -> Method {
     if let Some(&method) = env.objc.runtime.methods.get(&(class, sel)) {
         return method;
@@ -161,7 +227,14 @@ fn method_for(env: &mut Environment, class: Class, sel: SEL) -> Method {
         .guest_method_signatures
         .get(&sel)
         .copied();
-    let types = types.unwrap_or_else(|| env.mem.alloc_and_write_cstr(TYPE_UNKNOWN).cast_const());
+    let types = types.unwrap_or_else(|| {
+        let methods = &class_object(env, class).unwrap().methods;
+        let types = match methods.get(&sel) {
+            Some(IMP::Host(imp)) => encode_types(imp.type_info().1),
+            _ => TYPE_UNKNOWN.to_vec(),
+        };
+        env.mem.alloc_and_write_cstr(&types).cast_const()
+    });
     let method: Method = env.mem.calloc(24).cast();
     env.mem.write(method, Ptr::from_bits(sel.address()));
     env.mem.write(method + 1, types.cast_void());
@@ -234,7 +307,9 @@ pub(super) fn class_replaceMethod(
 pub(super) fn class_getMethodImplementation(env: &mut Environment, class: Class, sel: SEL) -> GuestFunction {
     match find_method_owner(env, class, sel) {
         Some(owner) => imp_to_guest(env, owner, sel),
-        None => GuestFunction::from_addr_with_thumb_bit(0),
+        None => env
+            .guest_symbol("__objc_msgForward")
+            .unwrap_or(GuestFunction::from_addr_with_thumb_bit(0)),
     }
 }
 fn method_getName(env: &mut Environment, method: Method) -> ConstVoidPtr {

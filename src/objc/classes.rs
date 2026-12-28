@@ -737,6 +737,7 @@ impl ObjC {
 
                 self.register_static_object(class, class_host_object);
                 self.register_static_object(metaclass, metaclass_host_object);
+                self.note_load_method(class, metaclass, false, None);
                 name
             };
 
@@ -1005,6 +1006,30 @@ impl ObjC {
         }
     }
 
+    /// Remember to call a `+load` method that was just added.
+    fn note_load_method(
+        &mut self,
+        class: Class,
+        metaclass: Class,
+        is_category: bool,
+        old: Option<IMP>,
+    ) {
+        let Some(load) = self.lookup_selector("load") else {
+            return;
+        };
+        let methods = &self.borrow::<ClassHostObject>(metaclass).methods;
+        let Some(&IMP::Guest(new)) = methods.get(&load) else {
+            return;
+        };
+        if !matches!(old, Some(IMP::Guest(old)) if old.to_ptr() == new.to_ptr()) {
+            self.load_methods.push(super::LoadMethod {
+                class,
+                function: new,
+                is_category,
+            });
+        }
+    }
+
     fn register_category(&mut self, cat_ptr: ConstPtr<category_t>, mem: &mut Mem) {
         let data = mem.read(cat_ptr);
 
@@ -1075,8 +1100,14 @@ impl ObjC {
                 host_obj.name,
                 class,
             );
+            let load = self.lookup_selector("load");
+            let old_load = load.and_then(|load| host_obj.methods.get(&load).cloned());
             host_obj.add_methods_from_bin(methods, mem, self);
+            let is_metaclass = host_obj.is_metaclass;
             *self.borrow_mut::<ClassHostObject>(class) = host_obj;
+            if is_metaclass {
+                self.note_load_method(data.class, class, true, old_load);
+            }
         }
     }
 
@@ -1210,7 +1241,7 @@ pub(super) fn objc_readClassPair(
     class
 }
 
-pub(super) fn objc_getClass(env: &mut Environment, name: ConstPtr<u8>) -> id {
+pub fn objc_getClass(env: &mut Environment, name: ConstPtr<u8>) -> id {
     if is_64bit() {
         return super::runtime::objc_lookUpClass(env, name);
     }

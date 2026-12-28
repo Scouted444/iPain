@@ -117,7 +117,7 @@ ASSOC(NSString *, string, setString) - (BOOL)hasStrings { return self.string != 
 @implementation UIView (IPDevices)
 - (CGFloat)contentScaleFactor { NSNumber *n = objc_getAssociatedObject(self, @selector(contentScaleFactor)); return n ? n.doubleValue : [UIScreen mainScreen].scale; }
 - (void)setContentScaleFactor:(CGFloat)f { objc_setAssociatedObject(self, @selector(contentScaleFactor), [NSNumber numberWithDouble:f], 1); self.layer.contentsScale = f; }
-- (void)setAccessibilityTraits:(unsigned long long)t {} - (unsigned long long)accessibilityTraits { return 0; } - (void)setAccessibilityLabel:(NSString *)s {} - (void)setIsAccessibilityElement:(BOOL)b {} - (void)setAccessibilityIdentifier:(NSString *)s {} - (void)setAccessibilityFrame:(CGRect)f {} - (void)setAccessibilityViewIsModal:(BOOL)b {}
+- (void)setAccessibilityIdentifier:(NSString *)s { objc_setAssociatedObject(self, @selector(accessibilityIdentifier), [s copy], 1); } - (NSString *)accessibilityIdentifier { return objc_getAssociatedObject(self, @selector(accessibilityIdentifier)); }
 - (UIView *)snapshotViewAfterScreenUpdates:(BOOL)b { return [[UIView alloc] initWithFrame:self.bounds]; } - (UITraitCollection *)traitCollection { return [UITraitCollection currentTraitCollection]; }
 @end
 @implementation UIViewController (IPDevices)
