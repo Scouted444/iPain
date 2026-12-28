@@ -21,6 +21,8 @@ Emulating iOS means writing a replacement for everything in iOS that an app uses
 | SwiftUI | no, only the part that starts an app |
 | App Store downloads | no, they are encrypted |
 | Storyboards and most .xib files for iOS 5+ | not yet |
+| OpenGL ES 1.1 | yes |
+| OpenGL ES 2 and 3, GLKit | yes, in 64-bit apps |
 | Metal: render passes, textures, depth, stencil, blending, instancing, MSAA, MetalKit | yes |
 | Metal: compute shaders, atomics, writing to buffers and textures, texture views | yes, with a graphics card that has OpenGL 4.3 |
 | Metal: shaders compiled from source | the parts of the language that Unity uses |

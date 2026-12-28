@@ -1648,11 +1648,24 @@ impl Environment {
         }
 
         if self.gdb_server.is_none() {
-            panic!("Error during CPU execution: {error:?}");
+            let pc = self.cpu.regs()[cpu::Cpu::PC];
+            match self.library_at(pc) {
+                Some(name) => panic!("The app crashed in {name} ({error:?})"),
+                None => panic!("The app crashed ({error:?})"),
+            }
         }
 
         echo!("Debuggable error during CPU execution: {:?}.", error);
         self.enter_debugger(Some(error))
+    }
+
+    /// The name of the executable or library that an address belongs to.
+    fn library_at(&self, address: u32) -> Option<&str> {
+        self.bins
+            .iter()
+            .filter(|bin| address < bin.last_segment_end)
+            .min_by_key(|bin| bin.last_segment_end)
+            .map(|bin| bin.name.as_str())
     }
 
     /// Used to check whether a debugger is connected, and therefore whether

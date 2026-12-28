@@ -15,13 +15,14 @@ What runs
 ---------
 - Apps in Objective-C, C, C++ and Swift, 32-bit (iOS 2 to 4) and 64-bit (up
   to iOS 15), as long as they only use parts of iOS that iPain has.
-- Graphics with UIKit, OpenGL ES 1.1 and Metal.
+- Graphics with UIKit, OpenGL ES 1.1, 2 and 3, and Metal.
 - Some Unity games. The first start can take a minute.
 
 What doesn't
 ------------
 - Apps with a SwiftUI interface.
 - Apps straight from the App Store, because those are encrypted.
+- Copies that were changed with tools for jailbroken iPhones.
 - Apple Arcade, Game Center, purchases, and videos.
 - Storyboards and many other things. After running an app,
   iPain lists what it was missing.

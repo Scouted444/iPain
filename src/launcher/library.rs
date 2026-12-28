@@ -62,6 +62,11 @@ fn judge(facts: &Facts) -> (Verdict, String) {
         )
     } else if !facts.architectures.arm32 && !facts.architectures.arm64 {
         (Verdict::Bad, "There's no code for an iPhone in this app.")
+    } else if uses("CydiaSubstrate") || uses("libsubstrate") {
+        (
+            Verdict::Bad,
+            "This copy was changed with a tool for jailbroken iPhones, which iPain doesn't support. It needs the app as its developer made it.",
+        )
     } else if uses("UnityFramework") {
         (
             Verdict::Doubtful,
@@ -87,10 +92,10 @@ fn judge(facts: &Facts) -> (Verdict, String) {
             Verdict::Doubtful,
             "Its screens come from a storyboard, which iPain can't load yet. They may be empty.",
         )
-    } else if facts.needs_opengl_es_2 {
+    } else if facts.needs_opengl_es_2 && !facts.architectures.arm64 {
         (
             Verdict::Doubtful,
-            "Needs OpenGL ES 2 for its graphics. iPain has OpenGL ES 1.1 and Metal.",
+            "A 32-bit app that needs OpenGL ES 2. That has only been tried with 64-bit apps.",
         )
     } else if !facts.architectures.arm64 && facts.minimum_os > 4 {
         (
