@@ -1148,7 +1148,7 @@ impl Renderer {
                 .map_err(|e| format!("{}: {e}", entry.name));
         }
         let module = bitcode::parse(&entry.code)?;
-        translate::translate(&module, &entry.name, entry.stage, varyings)
+        translate::translate(&module, &entry.name, entry.stage, varyings, &library.constants)
             .map_err(|e| format!("{}: {e}", entry.name))
     }
 

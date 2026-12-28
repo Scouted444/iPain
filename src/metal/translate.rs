@@ -30,6 +30,7 @@ use super::bitcode::{
     constant_int, Constant, Function, Instruction, Module, Op, Res, Type, TypeId, Value, ValueId,
 };
 use super::metallib::Stage;
+use super::msl::FunctionConstants;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
@@ -152,6 +153,8 @@ enum Kind {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Base {
     Buffer(u32),
+    /// Threadgroup memory that the app provides
+    Shared(u32),
     /// Local variable
     Memory(usize),
     /// Constant table
@@ -189,6 +192,7 @@ struct Translator<'a> {
     frame_count: usize,
     globals: BTreeSet<ValueId>,
     outputs: Vec<(String, String)>,
+    constants: &'a FunctionConstants,
 }
 
 fn metadata_strings<'a>(module: &'a Module, node: &[Option<usize>]) -> Vec<&'a str> {
@@ -328,11 +332,12 @@ pub fn translate(
     name: &str,
     stage: Stage,
     required_varyings: &BTreeMap<String, Varying>,
+    constants: &FunctionConstants,
 ) -> Res<Translated> {
     let (list, stage_prefix) = match stage {
         Stage::Vertex => ("air.vertex", "vs_"),
         Stage::Fragment => ("air.fragment", "fs_"),
-        Stage::Compute => return Err("compute shaders aren't supported yet".to_string()),
+        Stage::Compute => ("air.kernel", "cs_"),
     };
     let entry_points = module.named_metadata.get(list).cloned().unwrap_or_default();
     for entry_point in entry_points {
@@ -360,6 +365,7 @@ pub fn translate(
             frame_count: 0,
             globals: BTreeSet::new(),
             outputs: Vec::new(),
+            constants,
         };
         return translator.run(function, inputs, outputs, required_varyings);
     }
@@ -793,9 +799,18 @@ impl<'a> Translator<'a> {
         Ok(match base {
             Base::Buffer(index) => {
                 self.result.buffers.insert(index);
+                if self.stage == Stage::Compute {
+                    return Ok(format!(
+                        "{prefix}buf_{index}[({prefix}off_{index} + {offset}) >> 2]"
+                    ));
+                }
                 format!(
                     "texelFetch({prefix}buf_{index}, ({prefix}off_{index} + {offset}) >> 2).r"
                 )
+            }
+            Base::Shared(index) => {
+                self.result.shared.insert(index);
+                format!("{prefix}shared_{index}[({offset}) >> 2]")
             }
             Base::Memory(index) => format!("{prefix}mem_{index}[({offset}) >> 2]"),
             Base::Global(id) => format!("{prefix}table_{id}[({offset}) >> 2]"),
@@ -864,10 +879,20 @@ impl<'a> Translator<'a> {
         };
         Ok(Val::Expr(res))
     }
+    /// Has to be called before writing to memory.
+    fn check_writable(&mut self, base: Base) -> Res<()> {
+        match base {
+            Base::Memory(_) | Base::Shared(_) => Ok(()),
+            Base::Global(_) if self.stage == Stage::Compute => Ok(()),
+            Base::Buffer(index) if self.stage == Stage::Compute => {
+                self.result.written_buffers.insert(index);
+                Ok(())
+            }
+            _ => Err("vertex and fragment shaders can't write to buffers yet".to_string()),
+        }
+    }
     fn store(&mut self, base: Base, offset: &str, ty: TypeId, value: &Val) -> Res<()> {
-        let Base::Memory(_) = base else {
-            return Err("shaders that write to buffers aren't supported yet".to_string());
-        };
+        self.check_writable(base)?;
         match (self.ty(ty), value) {
             (Type::Struct(fields, _), Val::Aggregate(items)) => {
                 for (i, (&field, item)) in fields.iter().zip(items).enumerate() {
@@ -913,6 +938,22 @@ impl<'a> Translator<'a> {
             _ => return Err("strange store".to_string()),
         }
         Ok(())
+    }
+    /// Get the value of a `[[function_constant(...)]]`. The compiler turns them
+    /// into globals, which get their values from others whose names say which
+    /// one it is, like "_Z5fancy.MTL_FC_INIT_0_b" for "_ZL5fancy".
+    fn function_constant(&self, id: ValueId) -> Option<u32> {
+        let name = self.module.global_names.get(&id)?;
+        let name = name.strip_prefix("_ZL").or(name.strip_prefix("_Z"))?;
+        let index = self.module.global_names.values().find_map(|other| {
+            let rest = other.strip_prefix("_Z")?.strip_prefix(name)?;
+            let rest = rest.strip_prefix(".MTL_FC_INIT_")?;
+            rest.split('_').next()?.parse::<u32>().ok()
+        })?;
+        let plain_name = name.trim_start_matches(|c: char| c.is_ascii_digit());
+        let by_name = self.constants.by_name.get(plain_name);
+        let value = self.constants.by_index.get(&index).or(by_name);
+        Some(value.copied().unwrap_or(0))
     }
     /// Convert the content of a global to words.
     fn global_words(&self, id: ValueId) -> Vec<u32> {
@@ -965,6 +1006,11 @@ impl<'a> Translator<'a> {
             return Vec::new();
         };
         let mut bytes = vec![0u8; self.size(value_type).next_multiple_of(4) as usize];
+        if let Some(bits) = self.function_constant(id) {
+            let size = self.size(value_type).min(4) as usize;
+            bytes[..size].copy_from_slice(&bits.to_le_bytes()[..size]);
+            return vec![u32::from_le_bytes(bytes[..4].try_into().unwrap())];
+        }
         if let Some(initializer) = initializer {
             fill(self, value_type, initializer, &mut bytes);
         }
@@ -1342,9 +1388,7 @@ impl<'a> Translator<'a> {
             let (Val::Pointer(to, to_offset), Val::Pointer(from, from_offset)) = (to, from) else {
                 return Err("strange memcpy".to_string());
             };
-            let Base::Memory(_) = to else {
-                return Err("shaders that write to buffers aren't supported yet".to_string());
-            };
+            self.check_writable(to)?;
             for i in 0..(size as u32).div_ceil(4) {
                 let source = self.word(from, &Self::add_offset(&from_offset, i * 4))?;
                 let target = self.word(to, &Self::add_offset(&to_offset, i * 4))?;
@@ -1356,9 +1400,10 @@ impl<'a> Translator<'a> {
             let to = self.value(frame, args[0])?;
             let size = constant_int(&frame.function.values, args[2]).ok_or("strange memset")?;
             let byte = constant_int(&frame.function.values, args[1]).ok_or("strange memset")?;
-            let Val::Pointer(to @ Base::Memory(_), offset) = to else {
+            let Val::Pointer(to, offset) = to else {
                 return Err("strange memset".to_string());
             };
+            self.check_writable(to)?;
             let word = u32::from_le_bytes([byte as u8; 4]);
             for i in 0..(size as u32).div_ceil(4) {
                 let target = self.word(to, &Self::add_offset(&offset, i * 4))?;
@@ -1369,10 +1414,110 @@ impl<'a> Translator<'a> {
         let Some(short_name) = name.strip_prefix("air.").or(name.strip_prefix("llvm.")) else {
             return Err(format!("function {name} is missing"));
         };
+        if short_name == "wg.barrier" || short_name.starts_with("atomic.fence") {
+            self.line("memoryBarrier();");
+            if short_name == "wg.barrier" {
+                self.line("barrier();");
+            }
+            return Ok(None);
+        }
+        if let Some(name) = short_name.strip_prefix("atomic.") {
+            return self.atomic_call(frame, name, args, ty);
+        }
         if short_name.contains("_texture_") || short_name.contains("_depth_") {
             return self.texture_call(frame, short_name, args, ty).map(Some);
         }
         self.math_call(frame, short_name, args, ty)
+    }
+
+    /// Names look like "global.add.u.i32" or "local.cmpxchg.weak.i32".
+    fn atomic_call(
+        &mut self,
+        frame: &Frame<'a>,
+        name: &str,
+        args: &[ValueId],
+        ty: TypeId,
+    ) -> Res<Option<Val>> {
+        let Val::Pointer(base, offset) = self.value(frame, args[0])? else {
+            return Err("strange atomic".to_string());
+        };
+        let word = self.word(base, &offset)?;
+        let parts: Vec<&str> = name.split('.').collect();
+        let operation = *parts.get(1).unwrap_or(&"");
+        let is_float = parts.last() == Some(&"f32");
+        let is_signed = parts.contains(&"s");
+        let read = |word: &str| {
+            if is_float {
+                format!("uintBitsToFloat({word})")
+            } else {
+                format!("int({word})")
+            }
+        };
+        if operation == "load" {
+            return Ok(Some(Val::Expr(read(&word))));
+        }
+        self.check_writable(base)?;
+        self.memory_count += 1;
+        let result = format!("atomic_{}", self.memory_count);
+        if operation == "cmpxchg" {
+            let Val::Pointer(expected, expected_offset) = self.value(frame, args[1])? else {
+                return Err("strange atomic".to_string());
+            };
+            let expected = self.word(expected, &expected_offset)?;
+            let new = self.expr(frame, args[2])?;
+            self.line(format!(
+                "uint {result} = atomicCompSwap({word}, {expected}, uint({new}));"
+            ));
+            self.line(format!("bool {result}_ok = {result} == {expected};"));
+            self.line(format!("{expected} = {result};"));
+            return Ok(Some(Val::Expr(format!("{result}_ok"))));
+        }
+        let value = self.expr(frame, args[1])?;
+        if operation == "store" || operation == "xchg" {
+            let value = if is_float {
+                format!("floatBitsToUint({value})")
+            } else {
+                format!("uint({value})")
+            };
+            self.line(format!("uint {result} = atomicExchange({word}, {value});"));
+            let has_result = !matches!(self.ty(ty), Type::Void);
+            return Ok(has_result.then(|| Val::Expr(read(&result))));
+        }
+        let combine = |old: &str| -> Res<String> {
+            Ok(match operation {
+                "add" => format!("{old} + {value}"),
+                "sub" => format!("{old} - {value}"),
+                "min" | "max" => format!("{operation}({old}, {value})"),
+                _ => return Err(format!("atomic function {name} isn't supported yet")),
+            })
+        };
+        if is_float || is_signed && matches!(operation, "min" | "max") {
+            // OpenGL only has this for unsigned numbers.
+            let new = combine(&read(&result))?;
+            let new = if is_float {
+                format!("floatBitsToUint({new})")
+            } else {
+                format!("uint({new})")
+            };
+            self.line(format!("uint {result} = {word};"));
+            self.line(format!(
+                "for (uint n = 0u; n < 1000u; n++) {{ uint seen = atomicCompSwap({word}, {result}, \
+                 {new}); if (seen == {result}) break; {result} = seen; }}"
+            ));
+            return Ok(Some(Val::Expr(read(&result))));
+        }
+        let (function, value) = match operation {
+            "add" => ("Add", format!("uint({value})")),
+            "sub" => ("Add", format!("uint(-({value}))")),
+            "and" => ("And", format!("uint({value})")),
+            "or" => ("Or", format!("uint({value})")),
+            "xor" => ("Xor", format!("uint({value})")),
+            "min" | "umin" => ("Min", format!("uint({value})")),
+            "max" | "umax" => ("Max", format!("uint({value})")),
+            _ => return Err(format!("atomic function {name} isn't supported yet")),
+        };
+        self.line(format!("uint {result} = atomic{function}({word}, {value});"));
+        Ok(Some(Val::Expr(read(&result))))
     }
 
     fn math_call(
@@ -1547,13 +1692,47 @@ impl<'a> Translator<'a> {
         }
         let texture = texture.ok_or("no texture")?;
         let compare = operation.ends_with("_compare");
+        // Something like "read_texture_2d.u.v4i32"
+        let is_int = name.contains("i32") || name.contains("i16");
+        let kind = match (is_int, name.contains(".u.")) {
+            (false, _) => TextureKind::Float,
+            (true, true) => TextureKind::Uint,
+            (true, false) => TextureKind::Int,
+        };
         let use_ = TextureUse {
             texture,
             sampler,
             dimension,
             compare,
-            kind: TextureKind::Float,
+            kind,
         };
+        if operation == "write" {
+            if self.stage != Stage::Compute {
+                return Err("vertex and fragment shaders can't write to textures yet".to_string());
+            }
+            let coordinates = ints.remove(0).0;
+            let coordinates = match dimension {
+                Dimension::D1 => format!("ivec2({coordinates}, 0)"),
+                Dimension::D2Array => format!("ivec3({coordinates}, {})", ints.remove(0).0),
+                _ => coordinates,
+            };
+            let color = match kind {
+                TextureKind::Float => floats.first().map(|(color, _)| color.clone()),
+                _ => ints
+                    .iter()
+                    .find(|&&(_, count)| count == 4)
+                    .map(|(color, _)| format!("{}vec4({color})", kind.prefix())),
+            };
+            let color = color.ok_or("write without a color")?;
+            let images = &mut self.result.images;
+            let slot = images.iter().position(|other| *other == use_).unwrap_or_else(|| {
+                images.push(use_);
+                images.len() - 1
+            });
+            let prefix = self.stage_prefix;
+            self.line(format!("imageStore({prefix}img_{slot}, {coordinates}, {color});"));
+            return Ok(Val::Expr("0".to_string()));
+        }
         let slot = match self.result.textures.iter().position(|other| *other == use_) {
             Some(slot) => slot,
             None => {
@@ -1683,13 +1862,15 @@ impl<'a> Translator<'a> {
             return Ok(Val::Aggregate(res));
         }
         let shape = self.shape(ty).ok_or("strange texture result")?;
-        if shape.0 != Kind::Float {
-            return Err("textures with integers aren't supported yet".to_string());
-        }
-        Ok(Val::Expr(if shape.1 == 1 && !is_scalar {
+        let color = if shape.1 == 1 && !is_scalar {
             format!("{color}.x")
         } else {
             color
+        };
+        // Unsigned numbers are only told apart where it matters.
+        Ok(Val::Expr(match shape.0 {
+            Kind::Float => color,
+            _ => format!("{}({color})", Self::glsl_type(shape)?),
         }))
     }
 
@@ -1978,7 +2159,14 @@ impl<'a> Translator<'a> {
         let location = metadata_after(module, node, "air.location_index").unwrap_or(0) as u32;
         let zero = "0".to_string();
         if has("air.buffer") || has("air.indirect_buffer") {
-            return Ok(Val::Pointer(Base::Buffer(location), zero));
+            // Threadgroup memory has the same name, but its own indexes.
+            let is_shared = matches!(self.ty(ty), Type::Pointer(_, 3));
+            let base = if is_shared {
+                Base::Shared(location)
+            } else {
+                Base::Buffer(location)
+            };
+            return Ok(Val::Pointer(base, zero));
         }
         if has("air.texture") {
             return Ok(Val::Pointer(Base::Texture(location), zero));
@@ -1994,6 +2182,22 @@ impl<'a> Translator<'a> {
         };
         let glsl = Self::glsl_type(shape)?;
         let single = |expr: &str| Val::Expr(format!("{glsl}({expr})"));
+        for (name, value) in [
+            ("air.thread_position_in_grid", "gl_GlobalInvocationID"),
+            ("air.thread_position_in_threadgroup", "gl_LocalInvocationID"),
+            ("air.threadgroup_position_in_grid", "gl_WorkGroupID"),
+            ("air.threads_per_threadgroup", "gl_WorkGroupSize"),
+            ("air.dispatch_threads_per_threadgroup", "gl_WorkGroupSize"),
+            ("air.threadgroups_per_grid", "gl_NumWorkGroups"),
+            ("air.threads_per_grid", "cs_grid"),
+        ] {
+            if has(name) {
+                return Ok(single(&format!("{value}.{}", &"xyz"[..shape.1.min(3)])));
+            }
+        }
+        if has("air.thread_index_in_threadgroup") {
+            return Ok(single("gl_LocalInvocationIndex"));
+        }
         if has("air.vertex_input") {
             let is_int = shape.0 != Kind::Float;
             self.result.attributes.insert(location, is_int);
@@ -2188,12 +2392,35 @@ impl<'a> Translator<'a> {
         }
 
         let prefix = self.stage_prefix;
-        for index in &self.result.buffers {
-            writeln!(outside, "uniform usamplerBuffer {prefix}buf_{index};").unwrap();
+        let is_compute = self.stage == Stage::Compute;
+        for (binding, index) in self.result.buffers.iter().enumerate() {
+            if is_compute {
+                writeln!(
+                    outside,
+                    "layout(std430, binding = {binding}) buffer {prefix}block_{index} \
+                     {{ uint {prefix}buf_{index}[]; }};"
+                )
+                .unwrap();
+            } else {
+                writeln!(outside, "uniform usamplerBuffer {prefix}buf_{index};").unwrap();
+            }
             writeln!(outside, "uniform int {prefix}off_{index};").unwrap();
         }
         for (i, texture) in self.result.textures.iter().enumerate() {
             writeln!(outside, "uniform {} {prefix}tex_{i};", texture.glsl()).unwrap();
+        }
+        for index in &self.result.shared {
+            writeln!(outside, "shared uint {prefix}shared_{index}[SHARED_SIZE_{index}];").unwrap();
+        }
+        for (i, image) in self.result.images.iter().enumerate() {
+            let TextureUse { dimension, kind, .. } = image;
+            writeln!(
+                outside,
+                "layout(binding = {i}) writeonly uniform {}image{} {prefix}img_{i};",
+                kind.prefix(),
+                dimension.glsl()
+            )
+            .unwrap();
         }
         if self.stage == Stage::Vertex {
             outside.push_str("uniform int vs_base_instance;\n");
@@ -2204,6 +2431,10 @@ impl<'a> Translator<'a> {
             }
             let words = self.global_words(id);
             let count = words.len().max(1);
+            if matches!(self.module.values[id].value, Value::Global { addr_space: 3, .. }) {
+                writeln!(outside, "shared uint {prefix}table_{id}[{count}];").unwrap();
+                continue;
+            }
             let words: Vec<String> = words.iter().map(|word| format!("{word}u")).collect();
             writeln!(
                 outside,
@@ -2218,8 +2449,11 @@ impl<'a> Translator<'a> {
         }
 
         self.result.source = format!(
-            "#version 330 core\n{}{HELPERS}{outside}void main() {{\n{locals}{}}}\n",
-            if self
+            "#version {} core\n{}{HELPERS}{outside}void main() {{\n{locals}{}}}\n",
+            if is_compute { "430" } else { "330" },
+            if is_compute {
+                "layout(LOCAL_SIZE) in;\nuniform uvec3 cs_grid;\n"
+            } else if self
                 .result
                 .textures
                 .iter()
@@ -2282,11 +2516,32 @@ mod tests {
         for entry in crate::metal::metallib::parse(&data).unwrap() {
             println!("=== {} {:?}", entry.name, entry.stage);
             let module = crate::metal::bitcode::parse(&entry.code).unwrap();
-            match translate(&module, &entry.name, entry.stage, &BTreeMap::new()) {
+            let constants = FunctionConstants::default();
+            match translate(&module, &entry.name, entry.stage, &BTreeMap::new(), &constants) {
                 Ok(translated) => println!("{}\n{:?}", translated.source, translated.textures),
                 Err(e) => println!("ERROR {e}"),
             }
         }
+    }
+
+    /// These were made with Apple's compiler.
+    #[test]
+    fn compiled_shaders() {
+        let data = include_bytes!("../../tests/metal/shaders.metallib");
+        let mut constants = FunctionConstants::default();
+        constants.by_index.insert(1, 77);
+        let mut sources = HashMap::new();
+        for entry in crate::metal::metallib::parse(data).unwrap() {
+            let module = crate::metal::bitcode::parse(&entry.code).unwrap();
+            let varyings = BTreeMap::new();
+            let result = translate(&module, &entry.name, entry.stage, &varyings, &constants);
+            sources.insert(entry.name, result.unwrap());
+        }
+        assert_eq!(sources.len(), 7);
+        assert_eq!(sources["move"].written_buffers, BTreeSet::from([0]));
+        assert_eq!(sources["paint"].images.len(), 1);
+        assert_eq!(sources["sum"].shared, BTreeSet::from([0]));
+        assert!(sources["full_fragment"].source.contains("uint[1](77u)"));
     }
 
     #[test]

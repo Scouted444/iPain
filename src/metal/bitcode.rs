@@ -146,9 +146,19 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub metadata: Vec<Metadata>,
     pub named_metadata: HashMap<String, Vec<usize>>,
+    pub global_names: HashMap<ValueId, String>,
 }
 
 impl Module {
+    fn set_name(&mut self, id: ValueId, name: String) {
+        match self.values.get(id).map(|value| &value.value) {
+            Some(&Value::Function(function)) => self.functions[function].name = name,
+            Some(Value::Global { .. }) => {
+                self.global_names.insert(id, name);
+            }
+            _ => (),
+        }
+    }
     pub fn metadata_string(&self, id: Option<usize>) -> Option<&str> {
         match self.metadata.get(id?)? {
             Metadata::String(string) => Some(string),
@@ -474,12 +484,11 @@ pub fn parse(data: &[u8]) -> Res<Module> {
         reader.bits.pos = end;
     }
     for (value, offset, size) in std::mem::take(&mut reader.names) {
-        if let (Some(name), Value::Function(function)) = (
-            string_table.get(offset..offset + size),
-            &reader.module.values[value].value,
-        ) {
-            reader.module.functions[*function].name = String::from_utf8_lossy(name).into_owned();
-        }
+        let Some(name) = string_table.get(offset..offset + size) else {
+            continue;
+        };
+        let name = String::from_utf8_lossy(name).into_owned();
+        reader.module.set_name(value, name);
     }
     Ok(reader.module)
 }
@@ -533,13 +542,7 @@ impl Reader<'_> {
                                 if ops.len() < skip {
                                     continue;
                                 }
-                                if let Some(&TypedValue {
-                                    value: Value::Function(function),
-                                    ..
-                                }) = self.module.values.get(ops[0] as usize)
-                                {
-                                    self.module.functions[function].name = text(&ops[skip..]);
-                                }
+                                self.module.set_name(ops[0] as usize, text(&ops[skip..]));
                             }
                         }
                         _ => (),

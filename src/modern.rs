@@ -39,7 +39,7 @@ pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
     aliases: &[],
     class_exports: &[foundation::CLASSES, path::CLASSES, view::CLASSES],
     constant_exports: &[support::CONSTANTS],
-    function_exports: &[path::FUNCTIONS, support::FUNCTIONS, system::FUNCTIONS, system::FUNCTIONS, crate::metal::api::FUNCTIONS],
+    function_exports: &[path::FUNCTIONS, support::FUNCTIONS, system::FUNCTIONS, crate::metal::api::FUNCTIONS],
 };
 
 #[derive(Default)]
