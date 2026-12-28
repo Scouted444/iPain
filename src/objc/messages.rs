@@ -225,6 +225,15 @@ fn objc_msgSend_inner(
     }
 
     let orig_class = super2.unwrap_or_else(|| ObjC::read_isa(receiver, &env.mem));
+    if orig_class == nil && is_64bit() {
+        // Not an object, but there's no need to stop because of that.
+        crate::modern::report_missing(format!(
+            "object that was sent {}",
+            selector.as_str(&env.mem)
+        ));
+        env.cpu.clear_return_value();
+        return;
+    }
     assert!(orig_class != nil);
     if !skip_initialize {
         maybe_initialize_class(env, receiver);

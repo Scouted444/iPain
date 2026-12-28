@@ -119,6 +119,23 @@ fn CFBooleanGetValue(env: &mut Environment, boolean: CFBooleanRef) -> bool {
 }
 
 pub const CONSTANTS: ConstantExports = &[
+    // Newer compilers use the objects directly.
+    (
+        "___kCFBooleanFalse",
+        HostConstant::Custom(|env| {
+            let num: id = msg_class![env; NSNumber alloc];
+            let num: id = msg![env; num initWithBool:false];
+            num.cast_void().cast_const()
+        }),
+    ),
+    (
+        "___kCFBooleanTrue",
+        HostConstant::Custom(|env| {
+            let num: id = msg_class![env; NSNumber alloc];
+            let num: id = msg![env; num initWithBool:true];
+            num.cast_void().cast_const()
+        }),
+    ),
     (
         "_kCFBooleanFalse",
         HostConstant::Custom(|env| {

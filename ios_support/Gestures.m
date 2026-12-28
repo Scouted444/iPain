@@ -102,6 +102,11 @@ static void _state_reset(UIGestureRecognizer *g) { [g performSelector:@selector(
 - (void)setTranslation:(CGPoint)t inView:(UIView *)v { CGPoint p = [self locationInView:nil]; _start = CGPointMake(p.x - t.x, p.y - t.y); }
 - (CGPoint)velocityInView:(UIView *)v { return _velocity; }
 @end
+// There's no pointer to hover with
+@interface UIHoverGestureRecognizer : UIGestureRecognizer
+@end
+@implementation UIHoverGestureRecognizer
+@end
 @interface UIScreenEdgePanGestureRecognizer : UIPanGestureRecognizer
 @property(nonatomic) NSUInteger edges;
 @end

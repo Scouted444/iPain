@@ -99,3 +99,16 @@ NSUInteger CFStringHashCString(const uint8_t *bytes, NSInteger length) { return 
 void _ipain_set_class_namer(const char *(*hook)(Class));
 static const char *noNameYet(Class c) { return NULL; }
 void objc_setHook_lazyClassNamer(const char *(*hook)(Class), const char *(**old)(Class)) { *old = noNameYet; _ipain_set_class_namer(hook); }
+
+// === What newer Unity versions need ===
+NSString *const AVAudioSessionInterruptionOptionKey = @"AVAudioSessionInterruptionOptionKey", *const AVPlayerRateDidChangeNotification = @"AVPlayerRateDidChangeNotification", *const AVPlayerRateDidChangeReasonKey = @"AVPlayerRateDidChangeReasonKey", *const UIWindowDidBecomeVisibleNotification = @"UIWindowDidBecomeVisibleNotification";
+BOOL CGRectIsEmpty(CGRect r) { return r.size.width == 0 || r.size.height == 0; }
+int AudioUnitRender(void *u, void *f, void *t, unsigned b, unsigned n, void *d) { return -10863; }
+void sys_icache_invalidate(void *p, unsigned long n);
+/// Makes a function that calls a block. The selector gets replaced by the
+/// object, and the object by the block.
+void *imp_implementationWithBlock(id block) {
+	uint32_t *code = malloc(32); const uint32_t instructions[] = {0xaa0003e1 /* mov x1, x0 */, 0x58000080 /* ldr x0, #16 */, 0xf9400810 /* ldr x16, [x0, #16] */, 0xd61f0200 /* br x16 */, 0xd503201f};
+	memcpy(code, instructions, 20); *(void **)(code + 6) = (__bridge_retained void *)[block copy]; code[1] = 0x580000a0; /* ldr x0, #20 */ sys_icache_invalidate(code, 32); return code;
+}
+id imp_getBlock(void *imp) { return (__bridge id)*(void **)((uint32_t *)imp + 6); } BOOL imp_removeBlock(void *imp) { return YES; }

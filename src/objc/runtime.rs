@@ -758,11 +758,16 @@ fn objc_addLoadImageFunc(env: &mut Environment, function: GuestFunction) {
         () = function.call_from_host(env, (ConstVoidPtr::from_bits(header),));
     }
 }
+/// For apps that generate code
+fn sys_icache_invalidate(env: &mut Environment, address: MutVoidPtr, size: GuestUSize) {
+    env.cpu.invalidate_cache_range(address.to_bits(), size);
+}
 fn class_getVersion(_env: &mut Environment, _class: Class) -> i32 {
     0
 }
 
 pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(sys_icache_invalidate(_, _)),
     export_c_func!(objc_constructInstance(_, _)),
     export_c_func!(objc_destructInstance(_)),
     export_c_func!(_objc_rootAutorelease(_)),

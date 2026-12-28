@@ -236,7 +236,7 @@ static long long constant(const void *v, NSUInteger t, NSUInteger i) {
 	// there's no need for it.
 	BOOL same = f == self.pixelFormat && t == self.textureType && !l.location && !s.location && l.length == self.mipmapLevelCount;
 	uint32_t settings[] = {t, f, l.location, l.length, s.location, s.length}, handle = same ? 0 : _ipm_texture_view(_handle, settings);
-	if (!same && !handle) _ipm_missing("texture views with a different format");
+	if (!same && !handle) { static char text[100]; snprintf(text, 100, "texture views from kind %d, format %d to kind %d, format %d", (int)self.textureType, (int)self.pixelFormat, (int)t, (int)f); _ipm_missing(text); }
 	IPTexture *view = [IPTexture new]; view->_parent = self;
 	if (!handle) { view->_handle = _handle; view->_descriptor = _descriptor; view->_is_same = YES; return view; }
 	MTLTextureDescriptor *d = [_descriptor copy]; d.pixelFormat = f; d.textureType = t; d.width = MAX(d.width >> l.location, 1ul); d.height = MAX(d.height >> l.location, 1ul); d.depth = MAX(d.depth >> l.location, 1ul); d.mipmapLevelCount = l.length; d.arrayLength = t == 3 ? s.length : t == 6 ? s.length / 6 : 1;
@@ -585,4 +585,10 @@ id<MTLDevice> MTLCreateSystemDefaultDevice(void) { return [IPDevice shared]; }
 	}
 	IPDrawable *d = [IPDrawable new]; d->_layer = self; d->_texture = t; d->_number = _next; return d;
 }
+@end
+
+@interface MTLCommandBufferDescriptor : NSObject
+@property(nonatomic) BOOL retainedReferences; @property(nonatomic) NSUInteger errorOptions; @property(nonatomic, retain) id logState;
+@end
+@implementation MTLCommandBufferDescriptor
 @end

@@ -300,6 +300,119 @@ pub fn from_rust_ordering(ordering: std::cmp::Ordering) -> NSComparisonResult {
     }
 }
 
+/// Compares strings like `compare:options:`. The options can be combined.
+/// Searching options that say nothing about the order are ignored.
+fn compare_strings(
+    a: impl Iterator<Item = u16>,
+    b: impl Iterator<Item = u16>,
+    mask: NSStringCompareOptions,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    const DIACRITIC_INSENSITIVE: NSStringCompareOptions = 128;
+    const WIDTH_INSENSITIVE: NSStringCompareOptions = 256;
+    const FORCED_ORDERING: NSStringCompareOptions = 512;
+
+    fn number(iter: &mut Peekable<impl Iterator<Item = char>>, first_digit: char) -> u64 {
+        let mut number = first_digit.to_digit(10).unwrap() as u64;
+        while let Some(digit) = iter.peek().and_then(|c| c.to_digit(10)) {
+            number = number.saturating_mul(10).saturating_add(digit as u64);
+            iter.next();
+        }
+        number
+    }
+
+    let a: Vec<u16> = a.collect();
+    let b: Vec<u16> = b.collect();
+    if mask & !NSLiteralSearch == 0 {
+        return a.cmp(&b);
+    }
+
+    let simplify = |text: &[u16]| -> Vec<char> {
+        let mut res = Vec::with_capacity(text.len());
+        for c in char::decode_utf16(text.iter().copied()) {
+            let mut c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+            if mask & WIDTH_INSENSITIVE != 0 && ('\u{ff01}'..='\u{ff5e}').contains(&c) {
+                c = char::from_u32(c as u32 - 0xfee0).unwrap();
+            }
+            if mask & DIACRITIC_INSENSITIVE != 0 {
+                if ('\u{300}'..='\u{36f}').contains(&c) {
+                    continue;
+                }
+                c = without_diacritic(c);
+            }
+            if mask & NSCaseInsensitiveSearch != 0 {
+                res.extend(c.to_lowercase());
+            } else {
+                res.push(c);
+            }
+        }
+        res
+    };
+    let a_chars = simplify(&a);
+    let b_chars = simplify(&b);
+    let mut a_iter = a_chars.into_iter().peekable();
+    let mut b_iter = b_chars.into_iter().peekable();
+    let order = loop {
+        match (a_iter.next(), b_iter.next()) {
+            (Some(a), Some(b)) => {
+                let order = if mask & NSNumericSearch != 0
+                    && a.is_ascii_digit()
+                    && b.is_ascii_digit()
+                {
+                    number(&mut a_iter, a).cmp(&number(&mut b_iter, b))
+                } else {
+                    a.cmp(&b)
+                };
+                if order != Ordering::Equal {
+                    break order;
+                }
+            }
+            (a, b) => break a.is_some().cmp(&b.is_some()),
+        }
+    };
+    if order == Ordering::Equal && mask & FORCED_ORDERING != 0 {
+        a.cmp(&b)
+    } else {
+        order
+    }
+}
+
+/// The letter that a Latin letter with a mark is based on.
+fn without_diacritic(c: char) -> char {
+    for (base, variants) in [
+        ('a', "àáâãäåāăą"),
+        ('c', "çćĉċč"),
+        ('d', "ď"),
+        ('e', "èéêëēĕėęě"),
+        ('g', "ĝğġģ"),
+        ('h', "ĥ"),
+        ('i', "ìíîïĩīĭį"),
+        ('j', "ĵ"),
+        ('k', "ķ"),
+        ('l', "ĺļľ"),
+        ('n', "ñńņň"),
+        ('o', "òóôõöōŏő"),
+        ('r', "ŕŗř"),
+        ('s', "śŝşš"),
+        ('t', "ţť"),
+        ('u', "ùúûüũūŭůűų"),
+        ('w', "ŵ"),
+        ('y', "ýÿŷ"),
+        ('z', "źżž"),
+    ] {
+        let lower = c.to_lowercase().next().unwrap();
+        if variants.contains(lower) {
+            return if lower == c {
+                base
+            } else {
+                base.to_ascii_uppercase()
+            };
+        }
+    }
+    c
+}
+
 pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
@@ -638,83 +751,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (NSComparisonResult)compare:(id)other options:(NSStringCompareOptions)mask { // NSString*
-    fn ascii_number(iter: &mut Peekable<CodeUnitIterator>, leftmost_digit: char) -> u32 {
-        let mut num = leftmost_digit.to_digit(10).unwrap();
-        while let Some(a_digit_char) = iter.next_if(
-            |&x| char::from_u32(x as u32).is_some_and(|y| y.is_ascii_digit())
-        ) {
-            num = num * 10 + char::from_u32(a_digit_char as u32).unwrap().to_digit(10).unwrap();
-        }
-        num
-    }
-
     assert_ne!(other, nil);
     let this = crate::modern::foundation::host_copy(env, this);
     let other = crate::modern::foundation::host_copy(env, other);
 
     // TODO: support foreign subclasses (perhaps via a helper function that
     // copies the string first)
-    let mut a_iter = env.objc.borrow::<StringHostObject>(this).iter_code_units().peekable();
-    let mut b_iter = env.objc.borrow::<StringHostObject>(other).iter_code_units().peekable();
-
-    // By default, no mask is a literal search
-    let mask = if mask == 0 {
-        NSLiteralSearch
-    } else {
-        mask
-    };
-
-    // TODO: OR'ing of compare options
-    match mask {
-        NSCaseInsensitiveSearch => {
-            loop {
-                let a_next = a_iter.next();
-                let b_next = b_iter.next();
-                let (Some(a_unit), Some(b_unit)) = (a_next, b_next) else {
-                    return from_rust_ordering(a_next.cmp(&b_next));
-                };
-                let (Some(a_c), Some(b_c)) = (char::from_u32(a_unit as u32), char::from_u32(b_unit as u32)) else {
-                    panic!("Invalid chars in the strings!");
-                };
-
-                let insensitive_order = a_c.to_lowercase().cmp(b_c.to_lowercase());
-                if insensitive_order != std::cmp::Ordering::Equal {
-                    return from_rust_ordering(insensitive_order);
-                }
-            }
-        },
-        NSLiteralSearch => {
-            from_rust_ordering(a_iter.cmp(b_iter))
-        },
-        NSNumericSearch => {
-            loop {
-                let a_next = a_iter.next();
-                let b_next = b_iter.next();
-                let (Some(a_unit), Some(b_unit)) = (a_next, b_next) else {
-                    return from_rust_ordering(a_next.cmp(&b_next));
-                };
-                let (Some(a_c), Some(b_c)) = (char::from_u32(a_unit as u32), char::from_u32(b_unit as u32)) else {
-                    panic!("Invalid chars in the strings!");
-                };
-
-                if a_c.is_ascii_digit() && b_c.is_ascii_digit() {
-                    let a_int = ascii_number(&mut a_iter, a_c);
-                    let b_int = ascii_number(&mut b_iter, b_c);
-
-                    let numeric_order = a_int.cmp(&b_int);
-                    if numeric_order != std::cmp::Ordering::Equal {
-                        return from_rust_ordering(numeric_order);
-                    }
-                } else {
-                    let char_order = a_c.cmp(&b_c);
-                    if char_order != std::cmp::Ordering::Equal {
-                        return from_rust_ordering(char_order);
-                    }
-                }
-            }
-        },
-        mask => unimplemented!("Other mask: {mask}"),
-    }
+    let a = env.objc.borrow::<StringHostObject>(this).iter_code_units();
+    let b = env.objc.borrow::<StringHostObject>(other).iter_code_units();
+    from_rust_ordering(compare_strings(a, b, mask))
 }
 
 // NSCopying implementation

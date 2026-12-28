@@ -753,10 +753,18 @@ impl Renderer {
         (level, levels): (u32, u32),
         (layer, layers): (u32, u32),
     ) -> u32 {
-        let (Some(Object::Texture(original)), Some(format)) =
-            (self.objects.get(&id), pixel_format(format_id))
-        else {
+        let Some(Object::Texture(original)) = self.objects.get(&id) else {
             return 0;
+        };
+        // Formats that give access to the stencil of a texture that has both
+        let is_stencil = matches!(format_id, 261 | 262) && original.format.has_stencil();
+        let format = if is_stencil {
+            original.format
+        } else {
+            let Some(format) = pixel_format(format_id) else {
+                return 0;
+            };
+            format
         };
         let target = match kind {
             0 | 2 => gl::TEXTURE_2D,
@@ -799,6 +807,13 @@ impl Renderer {
         gl::ActiveTexture(gl::TEXTURE0);
         gl::BindTexture(target, gl_texture);
         Self::set_texture_defaults(&texture);
+        if is_stencil {
+            const DEPTH_STENCIL_TEXTURE_MODE: GLenum = 0x90ea;
+            const STENCIL_INDEX: GLint = 0x1901;
+            gl::TexParameteri(target, DEPTH_STENCIL_TEXTURE_MODE, STENCIL_INDEX);
+            gl::TexParameteri(target, gl::TEXTURE_MIN_FILTER, gl::NEAREST as GLint);
+            gl::TexParameteri(target, gl::TEXTURE_MAG_FILTER, gl::NEAREST as GLint);
+        }
         self.add(Object::Texture(texture))
     }
 

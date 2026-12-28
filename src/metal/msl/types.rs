@@ -76,6 +76,8 @@ pub enum Ty {
     Texture(TextureTy),
     Sampler,
     Atomic(Scalar),
+    /// Not a type, but a number that's a template's argument
+    Known(i64),
 }
 
 #[derive(Clone, PartialEq, Debug, Copy)]
@@ -148,7 +150,7 @@ impl Ty {
                 .unwrap_or(1),
             Ty::Array(element, _) => element.align(),
             Ty::Ptr(_) | Ty::Texture(_) | Ty::Sampler => 8,
-            Ty::Void => 1,
+            Ty::Void | Ty::Known(_) => 1,
         }
     }
     pub fn size(&self) -> u32 {
@@ -163,7 +165,7 @@ impl Ty {
             }
             Ty::Array(element, count) => element.size() * count,
             Ty::Ptr(_) | Ty::Texture(_) | Ty::Sampler => 8,
-            Ty::Void => 0,
+            Ty::Void | Ty::Known(_) => 0,
         }
     }
 }

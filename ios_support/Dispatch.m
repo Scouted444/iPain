@@ -70,7 +70,12 @@ static void nothing(void) {}
 DESTRUCTOR(free) DESTRUCTOR(munmap)
 /// Swift passes the address of this as an object.
 struct { void *isa; const void *bytes; NSUInteger length; void *rest[6]; } _dispatch_data_empty;
-__attribute__((constructor)) static void setUpData(void) { _dispatch_data_empty.isa = (__bridge void *)[OS_dispatch_data class]; _dispatch_data_destructor_free = ^{ nothing(); }; _dispatch_data_destructor_munmap = ^{ nothing(); }; }
+@interface OS_os_log : NSObject
+@end
+@implementation OS_os_log
+@end
+extern struct { void *isa; } _os_log_default;
+__attribute__((constructor)) static void setUpData(void) { _os_log_default.isa = (__bridge void *)[OS_os_log class]; _dispatch_data_empty.isa = (__bridge void *)[OS_dispatch_data class]; _dispatch_data_destructor_free = ^{ nothing(); }; _dispatch_data_destructor_munmap = ^{ nothing(); }; }
 static id data(const void *bytes, NSUInteger length, Block destructor, id parent) { OS_dispatch_data *d = [OS_dispatch_data new]; d->_bytes = bytes; d->_length = length; d->_destructor = destructor; d->_parent = parent; return d; }
 static id copied(const void *a, NSUInteger n, const void *b, NSUInteger m) { char *p = malloc(n + m + 1); memcpy(p, a, n); if (m) memcpy(p + n, b, m); return data(p, n + m, ^{ free(p); }, nil); }
 id dispatch_data_create(const void *b, NSUInteger n, id q, Block d) { if (!d) return copied(b, n, NULL, 0); if (d == _dispatch_data_destructor_free) return data(b, n, ^{ free((void *)b); }, nil); return data(b, n, d, nil); }

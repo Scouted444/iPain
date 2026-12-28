@@ -54,6 +54,25 @@ fn preprocessor_and_templates() {
 }
 
 #[test]
+fn numbers_in_templates() {
+    let source = "
+        using namespace metal;
+        template <int N> vec<uint, N> bits(const vec<uint, N> width, const vec<uint, N> src) {
+            vec<bool, N> none = (width == 0);
+            return select(src >> width, vec<uint, N>(N), none);
+        }
+        uint bits(uint width, uint src);
+        uint bits(uint width, uint src) { return src >> width; }
+        fragment float4 shade(float4 p [[position]]) {
+            uint2 two = bits(uint2(1u, 2u), uint2(p.xy));
+            uint4 four = bits(uint4(1u, 2u, 3u, 4u), uint4(p));
+            return float4(four) + float4(two.xyxy) + float(bits(1u, uint(p.x)));
+        }";
+    let glsl = translate(source, "shade").unwrap();
+    assert!(glsl.contains("uvec2 ") && glsl.contains("bvec4 "), "{glsl}");
+}
+
+#[test]
 fn errors_have_reasons() {
     let source = "fragment float4 f() { return float4(unknown_thing); }";
     let error = translate(source, "f").unwrap_err();

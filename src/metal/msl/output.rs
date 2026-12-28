@@ -427,6 +427,9 @@ impl<'a> Output<'a> {
                         return Ok(binding.ex.known);
                     }
                 }
+                if let Some(Ty::Known(value)) = self.templates.last().and_then(|t| t.get(name)) {
+                    return Ok(Some(*value));
+                }
                 self.global(name)?.and_then(|ex| ex.known)
             }
             Expr::Unary(op, value) => match (*op, self.known(value)?) {
@@ -817,7 +820,13 @@ impl<'a> Output<'a> {
                 res.known = Some(*value as i64);
                 Ok(res)
             }
-            Expr::Name(name) => self.lookup(name),
+            Expr::Name(name) => match self.templates.last().and_then(|types| types.get(name)) {
+                Some(Ty::Known(value)) => {
+                    let value = *value;
+                    self.expr(&Expr::Int(value as _, false))
+                }
+                _ => self.lookup(name),
+            },
             Expr::Unary(op, value) => self.unary(op, value),
             Expr::Postfix(op, value) => {
                 let target = self.expr(value)?;
@@ -1373,9 +1382,11 @@ impl<'a> Output<'a> {
     ) -> Res<(u32, HashMap<Rc<str>, Ty>)> {
         let mut bound = HashMap::new();
         for (name, argument) in function.template.iter().zip(types) {
-            if let Argument::Type(ty) = argument {
-                bound.insert(name.clone(), self.resolve(ty)?);
-            }
+            let argument = match argument {
+                Argument::Type(ty) => self.resolve(ty)?,
+                Argument::Value(value) => Ty::Known(self.constant(value)?),
+            };
+            bound.insert(name.clone(), argument);
         }
         let mut cost = function.template.len() as u32;
         for (parameter, value) in function.parameters.iter().zip(values) {
@@ -1388,7 +1399,27 @@ impl<'a> Output<'a> {
             }
             if function.template.contains(&parameter.ty.name) {
                 bound.entry(parameter.ty.name.clone()).or_insert(ty.value());
-            } else if let Some(Argument::Type(inner)) = parameter.ty.arguments.first() {
+                continue;
+            }
+            // The sizes of vectors and matrices
+            let sizes = match &ty {
+                Ty::Num(_, size) | Ty::Packed(_, size) => vec![*size],
+                Ty::Mat(_, columns, rows) => vec![*columns, *rows],
+                Ty::Array(_, length) => vec![*length],
+                _ => vec![],
+            };
+            for (argument, size) in parameter.ty.arguments.iter().skip(1).zip(sizes) {
+                // It can't be told apart from a type while parsing.
+                let name = match argument {
+                    Argument::Type(ty) => &ty.name,
+                    Argument::Value(Expr::Name(name)) => name,
+                    _ => continue,
+                };
+                if function.template.contains(name) {
+                    bound.entry(name.clone()).or_insert(Ty::Known(size as i64));
+                }
+            }
+            if let Some(Argument::Type(inner)) = parameter.ty.arguments.first() {
                 if function.template.contains(&inner.name) {
                     let inner_ty = match &ty {
                         Ty::Num(scalar, _) | Ty::Packed(scalar, _) => Ty::Num(*scalar, 1),

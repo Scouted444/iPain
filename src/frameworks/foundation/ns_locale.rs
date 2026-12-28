@@ -168,13 +168,20 @@ pub const CLASSES: ClassExports = objc_classes! {
     let str = ns_string::to_rust_string(env, string);
     log_dbg!("[(NSLocale *){:?} initWithLocaleIdentifier:'{}']", this, str);
     retain(env, string);
-    // Loosely assume 2-char lang code here
-    // TODO: locale identifier parsing
-    assert_eq!(2, str.len());
-    assert!(str.to_lowercase().eq(&str));
-    assert!(!str.contains('_') && !str.contains('-'));
-    assert!(env.objc.borrow::<NSLocaleHostObject>(this).language_code == nil);
-    env.objc.borrow_mut::<NSLocaleHostObject>(this).language_code = string;
+    // Something like "en", "en_US", "zh-Hans_CN" or "en_US@calendar=buddhist"
+    let main = str.split('@').next().unwrap();
+    let mut parts = main.split(['_', '-']);
+    let language = parts.next().unwrap_or("").to_string();
+    let country = parts
+        .find(|part| part.len() == 2 || (part.len() == 3 && part.parse::<u32>().is_ok()))
+        .map(|part| part.to_string());
+    release(env, string);
+    let language_code = if language.is_empty() { nil } else { ns_string::from_rust_string(env, language) };
+    let country_code = country.map_or(nil, |country| ns_string::from_rust_string(env, country));
+    let host = env.objc.borrow_mut::<NSLocaleHostObject>(this);
+    assert!(host.language_code == nil);
+    host.language_code = language_code;
+    host.country_code = country_code;
     this
 }
 
@@ -208,8 +215,13 @@ pub const CLASSES: ClassExports = objc_classes! {
         // TODO: Define NSLocaleIdentifier _as_ kCFLocaleIdentifier
         NSLocaleIdentifier | kCFLocaleIdentifier => {
             let &NSLocaleHostObject { country_code, language_code } = env.objc.borrow(this);
-            assert!(country_code != nil); // TODO
-            assert!(language_code != nil); // TODO
+            if language_code == nil {
+                // The system locale
+                return ns_string::get_static_str(env, "");
+            }
+            if country_code == nil {
+                return language_code;
+            }
             let locale_id_str = format!(
                 "{}_{}",
                 ns_string::to_rust_string(env, language_code),
