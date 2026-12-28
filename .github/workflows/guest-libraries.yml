@@ -29,7 +29,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: swift, path: out }
   swiftui:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
