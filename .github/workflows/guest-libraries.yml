@@ -38,7 +38,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: c, path: out }
   swiftui:
-    runs-on: macos-15-intel
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[swiftui]') || contains(github.event.head_commit.message, '[all]')
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -63,3 +64,14 @@ jobs:
       - run: tests/build-cocos.sh
       - uses: actions/upload-artifact@v4
         with: { name: cocos, path: out }
+  info:
+    if: contains(github.event.head_commit.message, '[info]')
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir out; xcrun swift-demangle --simplified < tests/info/need.txt > out/need.txt || xcrun swift-demangle < tests/info/need.txt > out/need.txt
+          S=$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks; for m in SwiftUI SwiftUICore Combine; do cp "$S/$m.framework/Modules/$m.swiftmodule/arm64-apple-ios.swiftinterface" out/$m.txt; done; xcrun swiftc --version > out/version.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: info, path: out }
