@@ -788,11 +788,27 @@ mod tests {
     }
 
     #[test]
+    fn addresses() {
+        // Null and small numbers aren't addresses.
+        assert_eq!(guest_address(0), 0);
+        assert_eq!(guest_address(0xffff), 0xffff);
+        assert_eq!(guest_address(0x1000_0000), 0x1_1000_0000);
+        assert_eq!(guest_address(0x9000_0000), 0x1_9000_0000);
+    }
+
+    #[test]
+    fn float_functions() {
+        assert!(function_takes_floats("_atan2f"));
+        assert!(function_takes_floats("_glUniform1f"));
+        assert!(!function_takes_floats("_CGContextSetLineWidth"));
+    }
+
+    #[test]
     fn layouts() {
-        assert_eq!(layout_of::<MutPtr<u8>>(), Layout::Unsigned(1));
-        assert_eq!(layout_of::<crate::objc::SEL>(), Layout::Unsigned(1));
-        assert_eq!(layout_of::<crate::abi::GuestFunction>(), Layout::Unsigned(1));
-        assert_eq!(layout_of::<crate::objc::objc_super>(), Layout::Unsigned(2));
+        assert_eq!(layout_of::<MutPtr<u8>>(), Layout::Pointers(1));
+        assert_eq!(layout_of::<crate::objc::SEL>(), Layout::Pointers(1));
+        assert_eq!(layout_of::<crate::abi::GuestFunction>(), Layout::Pointers(1));
+        assert_eq!(layout_of::<crate::objc::objc_super>(), Layout::Pointers(2));
         use crate::frameworks::core_graphics::{CGPoint, CGRect};
         assert_eq!(layout_of::<CGPoint>(), Layout::Floats(2));
         assert_eq!(layout_of::<CGRect>(), Layout::Floats(4));

@@ -12,7 +12,7 @@ rm -rf target/iPain-windows target/iPain-windows.zip
 out=target/iPain-windows/iPain
 mkdir -p $out/apps
 cp target/x86_64-pc-windows-gnu/release/iPain.exe $out/
-cp -r fonts dylibs default_options.txt iPain_options.txt OPTIONS_HELP.txt $out/
+cp -r fonts dylibs libraries64 default_options.txt iPain_options.txt OPTIONS_HELP.txt $out/
 cp demos/*.ipa $out/apps/
 cp dev-scripts/README-windows.txt $out/README.txt
 cp LICENSE $out/LICENSE-MPL-2.0.txt

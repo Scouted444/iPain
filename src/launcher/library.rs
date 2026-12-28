@@ -62,20 +62,20 @@ fn judge(facts: &Facts) -> (Verdict, String) {
         )
     } else if !facts.architectures.arm32 && !facts.architectures.arm64 {
         (Verdict::Bad, "There's no code for an iPhone in this app.")
-    } else if uses("SwiftUI") {
-        (
-            Verdict::Bad,
-            "Made with SwiftUI. That only exists as part of iOS, and iPain has no replacement.",
-        )
-    } else if uses("libswiftCore") {
-        (
-            Verdict::Bad,
-            "Written in Swift. iPain can only run apps written in Objective-C, C or C++.",
-        )
     } else if uses("UnityFramework") {
         (
             Verdict::Doubtful,
-            "Made with Unity. iPain can't run Unity games yet, so expect it to stop early.",
+            "Made with Unity. Some of these games run, others stop early. The first start can take a minute.",
+        )
+    } else if uses("SwiftUI") {
+        (
+            Verdict::Bad,
+            "Made with SwiftUI. That only exists as part of iOS, and iPain has just enough of it to start other kinds of apps.",
+        )
+    } else if uses("libswiftCore") {
+        (
+            Verdict::Doubtful,
+            "Written in Swift. The language works, but many newer parts of iOS that such apps use are missing.",
         )
     } else if facts.minimum_os > 15 {
         (
@@ -328,8 +328,14 @@ mod tests {
             libraries: vec!["/usr/lib/swift/libswiftCore.dylib".to_string()],
             ..facts()
         };
-        assert_eq!(judge(&swift).0, Verdict::Bad);
+        assert_eq!(judge(&swift).0, Verdict::Doubtful);
+        let swift_ui = Facts {
+            libraries: vec!["/System/Library/Frameworks/SwiftUI.framework/SwiftUI".to_string()],
+            ..facts()
+        };
+        assert_eq!(judge(&swift_ui).0, Verdict::Bad);
         let unity = Facts {
+            libraries: swift_ui.libraries.clone(),
             frameworks: vec!["UnityFramework.framework".to_string()],
             ..facts()
         };
