@@ -55,6 +55,7 @@ pub const NSCaseInsensitiveSearch: NSUInteger = 1;
 pub const NSLiteralSearch: NSUInteger = 2;
 pub const NSBackwardsSearch: NSUInteger = 4;
 pub const NSNumericSearch: NSUInteger = 64;
+pub const NSRegularExpressionSearch: NSUInteger = 1024;
 
 /// Encodings that C strings (null-terminated byte strings) can use.
 const C_STRING_FRIENDLY_ENCODINGS: &[NSStringEncoding] = &[
@@ -626,8 +627,16 @@ pub const CLASSES: ClassExports = objc_classes! {
     if len_search == 0 {
         return NSRange { location: NSNotFound as NSUInteger, length: 0 };
     }
+    if options & NSRegularExpressionSearch != 0 {
+        return crate::modern::foundation::search_regular_expression(
+            env,
+            this,
+            search_string,
+            options & NSCaseInsensitiveSearch,
+        );
+    }
     // TODO: other search options
-    // TODO: OR'ing of options
+    let options = options & (NSCaseInsensitiveSearch | NSBackwardsSearch);
     match options {
         // 0 is for default options, which is NSLiteralSearch
         NSLiteralSearch | 0 => {
@@ -2144,6 +2153,15 @@ fn string_by_replacing_occurrences_inner(
     replacement: id, // NSString *
     options: NSStringCompareOptions,
 ) -> id {
+    if options & NSRegularExpressionSearch != 0 {
+        return crate::modern::foundation::replace_regular_expression(
+            env,
+            source,
+            target,
+            replacement,
+            options & NSCaseInsensitiveSearch,
+        );
+    }
     let source = crate::modern::foundation::host_copy(env, source);
     let target = crate::modern::foundation::host_copy(env, target);
     let replacement = crate::modern::foundation::host_copy(env, replacement);
@@ -2166,11 +2184,8 @@ fn string_by_replacing_occurrences_inner(
         return autorelease(env, res);
     }
 
-    let case_insensitive = match options {
-        0 => false, // No options mean literal match
-        NSCaseInsensitiveSearch => true,
-        _ => unimplemented!(),
-    };
+    // No options mean literal match
+    let case_insensitive = options & NSCaseInsensitiveSearch != 0;
 
     let mut result: Utf16String = Vec::new();
     loop {

@@ -1675,6 +1675,33 @@ impl Environment {
         self.yield_thread(ThreadBlock::WaitingForDebugger(reason));
     }
 
+    /// Call a function of the emulator that the app wants to use. If something
+    /// goes wrong in it, like something not being implemented, 64-bit apps get
+    /// 0 as the result instead of being stopped. Usually that's something they
+    /// can live with.
+    #[inline(always)]
+    fn call_host_function(&mut self, f: crate::dyld::HostFunction, svc_pc: u32) {
+        if !crate::abi64::is_64bit() {
+            return f.call_from_guest(self);
+        }
+        let mut preserved = [0; 12];
+        preserved.copy_from_slice(&self.cpu.x()[19..]);
+        let stack_pointer = self.cpu.regs()[cpu::Cpu::SP];
+        let thread = self.current_thread;
+        let res =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.call_from_guest(self)));
+        let Err(e) = res else {
+            return;
+        };
+        if self.current_thread != thread || !crate::modern::is_tolerable_panic() {
+            std::panic::resume_unwind(e);
+        }
+        self.cpu.x_mut()[19..].copy_from_slice(&preserved);
+        self.cpu.regs_mut()[cpu::Cpu::SP] = stack_pointer;
+        self.cpu.regs_mut()[cpu::Cpu::PC] = svc_pc + 4;
+        self.cpu.clear_return_value();
+    }
+
     #[inline(always)]
     /// Respond to the new CPU state (do nothing, execute an SVC or enter
     /// debugging) and decide what to do next.
@@ -1704,7 +1731,7 @@ impl Environment {
                             svc_pc,
                             svc,
                         ) {
-                            f.call_from_guest(self);
+                            self.call_host_function(f, svc_pc);
                             if let Some(len) = self.options.zero_stack_after_guest_to_host_call {
                                 log_once!("Applying zeroing of stack after guest to host call.");
                                 let start = self.cpu.regs()[cpu::Cpu::SP] - len;

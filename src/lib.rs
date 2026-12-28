@@ -184,6 +184,7 @@ fn run<T: Iterator<Item = String>>(mut args: T) -> Result<(), String> {
         };
         if let Some(location) = info.location() {
             echo_no_panic!("Panic at {}: {}", location, payload);
+            modern::panicked(location.file(), location.line(), payload);
         }
         if std::env::var_os("RUST_BACKTRACE").is_some() {
             default_hook(info);

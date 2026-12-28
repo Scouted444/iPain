@@ -14,7 +14,7 @@ extern NSString *const NSLocalizedDescriptionKey;
 @implementation NSObject (IPMore)
 + (Class)superclass { return class_getSuperclass((Class)self); } - (Class)superclass { return class_getSuperclass(object_getClass(self)); }
 // Nothing in here changes behind an app's back, except for what it does itself.
-- (void)addObserver:(id)o forKeyPath:(NSString *)k options:(NSUInteger)n context:(void *)c {} - (void)removeObserver:(id)o forKeyPath:(NSString *)k {} - (void)removeObserver:(id)o forKeyPath:(NSString *)k context:(void *)c {} - (instancetype)self { return self; } - (void *)zone { return NULL; } + (void *)zone { return NULL; }
+- (instancetype)self { return self; } - (void *)zone { return NULL; } + (void *)zone { return NULL; }
 @end
 
 // === Device ===

@@ -9,7 +9,8 @@ use crate::abi64::LongValue;
 use crate::abi::CallFromHost;
 use crate::frameworks::foundation::{ns_array, ns_string, NSInteger, NSRange, NSUInteger};
 use crate::libc::dispatch;
-use crate::mem::{ConstPtr, MutPtr};
+use crate::frameworks::foundation::NSNotFound;
+use crate::mem::{ConstPtr, MutPtr, MutVoidPtr};
 use crate::objc::blocks::{call_block, invoke_fn, _Block_copy, _Block_release};
 use crate::objc::{
     autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
@@ -647,3 +648,47 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 
 };
+
+/// Implementation of `rangeOfString:options:` for regular expressions
+pub fn search_regular_expression(
+    env: &mut Environment,
+    string: id,
+    pattern: id,
+    options: NSUInteger,
+) -> NSRange {
+    let expression: id = msg_class![env; NSRegularExpression regularExpressionWithPattern:pattern options:options error:(MutVoidPtr::null())];
+    if expression == nil {
+        return NSRange {
+            location: NSNotFound as NSUInteger,
+            length: 0,
+        };
+    }
+    let length: NSUInteger = msg![env; string length];
+    let range = NSRange {
+        location: 0,
+        length,
+    };
+    msg![env; expression rangeOfFirstMatchInString:string options:0u32 range:range]
+}
+
+/// Implementation of
+/// `stringByReplacingOccurrencesOfString:withString:options:range:` for regular
+/// expressions
+pub fn replace_regular_expression(
+    env: &mut Environment,
+    string: id,
+    pattern: id,
+    template: id,
+    options: NSUInteger,
+) -> id {
+    let expression: id = msg_class![env; NSRegularExpression regularExpressionWithPattern:pattern options:options error:(MutVoidPtr::null())];
+    if expression == nil {
+        return string;
+    }
+    let length: NSUInteger = msg![env; string length];
+    let range = NSRange {
+        location: 0,
+        length,
+    };
+    msg![env; expression stringByReplacingMatchesInString:string options:0u32 range:range withTemplate:template]
+}

@@ -131,6 +131,35 @@ pub fn report_missing(feature: String) {
     }
 }
 
+/// Where the last panic was, and whether it isn't too bad.
+static LAST_PANIC: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Called by the panic hook.
+pub fn panicked(file: &str, line: u32, message: &str) {
+    let file = file.replace('\\', "/");
+    // Things that are missing in the emulator's versions of iOS's frameworks can
+    // be ignored. Errors in the core of the emulator, crashes of the app itself
+    // and it giving up on purpose can't be.
+    let tolerable = ["src/frameworks/", "src/libc/", "src/objc/", "src/modern/", "src/mem.rs"]
+        .iter()
+        .any(|part| file.contains(part))
+        && !file.ends_with("modern/system.rs");
+    if let Ok(mut last) = LAST_PANIC.try_lock() {
+        *last = Some((format!("{message} ({file}:{line})"), tolerable));
+    }
+}
+
+/// Whether the app can continue after the panic that just happened.
+pub fn is_tolerable_panic() -> bool {
+    const LIMIT: usize = 1000;
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let Some((message, true)) = LAST_PANIC.lock().unwrap().take() else {
+        return false;
+    };
+    report_missing(format!("feature: {message}"));
+    COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < LIMIT
+}
+
 /// Some constants are missing because nobody has got around to adding them. If
 /// the name looks like that of a string constant (notification names,
 /// dictionary keys and so on), then using the name as the value is nearly
