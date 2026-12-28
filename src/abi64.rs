@@ -11,9 +11,12 @@
 //! Rather than having two copies of everything, the differences are hidden at
 //! the border between host and guest:
 //!
-//! - 64-bit apps are loaded at an address below 4GiB, and only have access to
-//!   4GiB of memory. This is possible because iOS apps are always
-//!   position-independent. So, [crate::mem::Ptr] can represent every pointer.
+//! - 64-bit apps only have access to 4GiB of memory, so [crate::mem::Ptr] can
+//!   represent every pointer. This is possible because iOS apps are always
+//!   position-independent. For the app, all of the memory is between 4GiB and
+//!   8GiB, where it would be on a real iPhone: Swift code relies on there being
+//!   nothing below that. [guest_address] converts to what the app sees. The
+//!   opposite just means ignoring the upper half.
 //! - Some types are larger for a 64-bit app: pointers, `NSInteger` and
 //!   `CGFloat`. [Layout] describes how the affected types are laid out in guest
 //!   memory, and [crate::mem::Mem::read] and [crate::mem::Mem::write] use that
@@ -66,9 +69,10 @@ pub fn page_size() -> GuestUSize {
 pub enum Layout {
     /// It doesn't.
     Same,
-    /// Consists of this many 32-bit unsigned integers or pointers, which become
-    /// 64-bit.
+    /// Consists of this many 32-bit unsigned integers, which become 64-bit.
     Unsigned(u32),
+    /// Same, but for pointers.
+    Pointers(u32),
     /// Same, but for signed integers.
     Signed(u32),
     /// Consists of this many [f32]s, which become [f64]s.
@@ -76,7 +80,8 @@ pub enum Layout {
     /// A mixture. There is a letter for every field:
     /// - `w`: 32 bits that don't change
     /// - `_`: 32 bits of padding that only 64-bit apps have
-    /// - `p`: pointer or unsigned integer that becomes 64-bit
+    /// - `p`: pointer
+    /// - `u`: unsigned integer that becomes 64-bit
     /// - `s`: signed integer that becomes 64-bit
     /// - `d`: [f32] that becomes [f64]
     Mixed(&'static [u8]),
@@ -86,7 +91,10 @@ impl Layout {
     pub const fn size(self, size_32: GuestUSize) -> GuestUSize {
         match self {
             Layout::Same => size_32,
-            Layout::Unsigned(n) | Layout::Signed(n) | Layout::Floats(n) => n * 8,
+            Layout::Unsigned(n)
+            | Layout::Pointers(n)
+            | Layout::Signed(n)
+            | Layout::Floats(n) => n * 8,
             Layout::Mixed(fields) => {
                 let mut size = 0;
                 let mut i = 0;
@@ -173,40 +181,39 @@ pub fn layout_of<T>() -> Layout {
     let bytes = name.as_bytes();
     const PTR: &[u8] = b"ipain::mem::Ptr<";
     if bytes.len() > PTR.len() && bytes[..PTR.len()] == *PTR {
-        return Layout::Unsigned(1);
+        return Layout::Pointers(1);
     }
     match name {
         "ipain::abi::GuestFunction"
         | "ipain::objc::selectors::SEL"
         | "ipain::objc::methods::IMP"
-        | "ipain::objc::objects::objc_object" => Layout::Unsigned(1),
+        | "ipain::objc::objects::objc_object" => Layout::Pointers(1),
         "ipain::abi64::LongFloat" => Layout::Floats(1),
         "ipain::abi64::LongUInt" => Layout::Unsigned(1),
         "ipain::abi64::LongInt" => Layout::Signed(1),
-        "ipain::objc::messages::objc_super" | "ipain::frameworks::foundation::NSRange" => {
-            Layout::Unsigned(2)
-        }
-        "ipain::objc::blocks::BlockDescriptor" => Layout::Unsigned(4),
+        "ipain::objc::messages::objc_super" => Layout::Pointers(2),
+        "ipain::frameworks::foundation::NSRange" => Layout::Unsigned(2),
+        "ipain::objc::blocks::BlockDescriptor" => Layout::Mixed(b"uupp"),
         "ipain::objc::blocks::BlockLayout" => Layout::Mixed(b"pwwpp"),
         "ipain::objc::blocks::BlockByref" => Layout::Mixed(b"ppwwpp"),
-        "ipain::objc::classes::class_t" => Layout::Unsigned(5),
+        "ipain::objc::classes::class_t" => Layout::Pointers(5),
         "ipain::objc::classes::class_rw_t" => Layout::Mixed(b"www_ppppppp"),
-        "ipain::objc::classes::category_t" => Layout::Unsigned(6),
-        "ipain::objc::methods::method_t" => Layout::Unsigned(3),
+        "ipain::objc::classes::category_t" => Layout::Pointers(6),
+        "ipain::objc::methods::method_t" => Layout::Pointers(3),
         "ipain::objc::properties::ivar_t" => Layout::Mixed(b"pppww"),
-        "ipain::frameworks::foundation::ns_string::cfstringStruct" => Layout::Mixed(b"pw_pp"),
+        "ipain::frameworks::foundation::ns_string::cfstringStruct" => Layout::Mixed(b"pw_pu"),
         "ipain::libc::ctype::RuneLocale" => Layout::Mixed(&RUNE_LOCALE),
-        "ipain::libc::glob::glob_t" => Layout::Mixed(b"pw_pw_ppppppp"),
+        "ipain::libc::glob::glob_t" => Layout::Mixed(b"uw_uw_ppppppp"),
         "ipain::libc::netdb::addrinfo" => Layout::Mixed(b"wwwww_ppp"),
         "ipain::libc::time::tm" => Layout::Mixed(b"wwwwwwwww_sp"),
-        "ipain::libc::sys::uio::iovec"
-        | "ipain::frameworks::audio_toolbox::audio_components::AURenderCallbackStruct" => {
-            Layout::Unsigned(2)
+        "ipain::libc::sys::uio::iovec" => Layout::Mixed(b"pu"),
+        "ipain::frameworks::audio_toolbox::audio_components::AURenderCallbackStruct" => {
+            Layout::Pointers(2)
         }
         "ipain::libc::posix_io::stat::stat" => {
             Layout::Mixed(b"wwwwwww_sssssssswwwwwwwwwwww")
         }
-        "ipain::libc::posix_io::statvfs::statvfs" => Layout::Mixed(b"ppwwwwwwppp"),
+        "ipain::libc::posix_io::statvfs::statvfs" => Layout::Mixed(b"uuwwwwwwuuu"),
         "ipain::libc::malloc::malloc_zone_t" => Layout::Mixed(b"pppppppppppppw_p"),
         "ipain::frameworks::core_graphics::cg_data_provider::CGDataProviderSequentialCallbacks" => {
             Layout::Mixed(b"w_pppp")
@@ -230,7 +237,7 @@ pub fn layout_of<T>() -> Layout {
             Layout::Mixed(b"w_wwpwwp")
         }
         "ipain::frameworks::foundation::ns_enumerator::NSFastEnumerationState" => {
-            Layout::Unsigned(8)
+            Layout::Mixed(b"uppuuuuu")
         }
         "ipain::frameworks::core_foundation::CFRange"
         | "ipain::libc::time::timeval"
@@ -261,6 +268,15 @@ fn widen_unsigned(value: u32) -> u64 {
         i64::MAX as u64
     } else {
         value.into()
+    }
+}
+/// Get the address of something as the app sees it.
+pub fn guest_address(address: u32) -> u64 {
+    match address {
+        // Null and other special values
+        0..=0xffff => address.into(),
+        0xffff_fff0.. => i64::from(address as i32) as u64,
+        _ => u64::from(address) | 1 << 32,
     }
 }
 fn widen_signed(value: u32) -> u64 {
@@ -325,6 +341,7 @@ pub fn widen(layout: Layout, src: &[u8], dst: &mut [u8]) {
                     let layout = match field {
                         b'd' => Layout::Floats(1),
                         b's' => Layout::Signed(1),
+                        b'p' => Layout::Pointers(1),
                         _ => Layout::Unsigned(1),
                     };
                     widen(layout, &src[from..from + 4], &mut dst[to..to + 8]);
@@ -341,6 +358,7 @@ pub fn widen(layout: Layout, src: &[u8], dst: &mut [u8]) {
         let value = match layout {
             Layout::Floats(_) => f64::from(f32::from_bits(value)).to_bits(),
             Layout::Signed(_) => widen_signed(value),
+            Layout::Pointers(_) => guest_address(value),
             _ => widen_unsigned(value),
         };
         dst.copy_from_slice(&value.to_le_bytes());
@@ -571,7 +589,7 @@ impl<'a> ArgReader<'a> {
                     *res = self.unsigned();
                 }
             }
-            Layout::Unsigned(n) | Layout::Signed(n) if n <= 2 => {
+            Layout::Unsigned(n) | Layout::Pointers(n) | Layout::Signed(n) if n <= 2 => {
                 for res in res.iter_mut().take(n as usize) {
                     *res = self.unsigned();
                 }
@@ -642,6 +660,9 @@ impl ArgWriter {
         match layout {
             Layout::Same => regs.iter().for_each(|&reg| self.unsigned(reg)),
             Layout::Unsigned(n) if n <= 2 => regs.iter().for_each(|&reg| self.unsigned(reg)),
+            Layout::Pointers(n) if n <= 2 => {
+                regs.iter().for_each(|&reg| self.int(guest_address(reg)))
+            }
             Layout::Signed(n) if n <= 2 => regs.iter().for_each(|&reg| self.signed(reg as i32)),
             Layout::Floats(n) if n <= 4 => {
                 if self.floats.len() + n as usize > 8 {
@@ -670,7 +691,7 @@ impl ArgWriter {
             env.mem
                 .bytes_at_mut(Ptr::from_bits(sp), size)
                 .copy_from_slice(&bytes);
-            self.ints[int] = sp.into();
+            self.ints[int] = guest_address(sp);
         }
         if !self.stack.is_empty() {
             sp = (sp - self.stack.len() as GuestUSize * 8) & !15;
@@ -718,11 +739,11 @@ pub fn scratch_space(env: &Environment) -> GuestUSize {
     (env.cpu.regs()[Cpu::SP] - RED_ZONE - 64) & !15
 }
 
-pub fn write_int_return(cpu: &mut Cpu, value: u32, signed: bool) {
-    cpu.x_mut()[0] = if signed {
-        widen_signed(value)
-    } else {
-        widen_unsigned(value)
+pub fn write_int_return(cpu: &mut Cpu, value: u32, layout: Layout) {
+    cpu.x_mut()[0] = match layout {
+        Layout::Signed(_) => widen_signed(value),
+        Layout::Pointers(_) => guest_address(value),
+        _ => widen_unsigned(value),
     };
 }
 pub fn read_int_return(cpu: &Cpu) -> u32 {

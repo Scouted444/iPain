@@ -1223,7 +1223,7 @@ impl Environment {
 
         let mut guest_context = cpu::CpuContext::new();
         if crate::abi64::is_64bit() {
-            guest_context.tpidrro = self.mem.calloc(THREAD_BLOCK_SIZE).to_bits().into();
+            guest_context.tpidrro = crate::abi64::guest_address(self.mem.calloc(THREAD_BLOCK_SIZE).to_bits());
         }
         self.threads.push(Thread {
             state: ThreadState::Running,

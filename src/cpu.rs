@@ -306,7 +306,10 @@ impl Cpu {
     /// 64-bit mode only: set the memory that iOS keeps for the current thread.
     pub fn set_thread_block(&mut self, address: u32) {
         unsafe {
-            touchHLE_DynarmicWrapper_set_thread_block(self.dynarmic_wrapper, address.into())
+            touchHLE_DynarmicWrapper_set_thread_block(
+                self.dynarmic_wrapper,
+                crate::abi64::guest_address(address),
+            )
         }
     }
 

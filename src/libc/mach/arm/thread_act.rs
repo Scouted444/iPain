@@ -122,8 +122,8 @@ fn thread_get_state_64(
     for register in x {
         words.extend(register.to_le_bytes());
     }
-    words.extend(u64::from(sp).to_le_bytes());
-    words.extend(u64::from(pc).to_le_bytes());
+    words.extend(crate::abi64::guest_address(sp).to_le_bytes());
+    words.extend(crate::abi64::guest_address(pc).to_le_bytes());
     words.extend([0; 8]);
     let available = env.mem.read(old_state_count) * 4;
     let size = available.min(words.len() as u32);

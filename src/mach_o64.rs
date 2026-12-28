@@ -251,7 +251,7 @@ impl Loader<'_> {
         let ptr: MutPtr<u64> = Ptr::from_bits(addr);
         let value = self.mem.read(ptr);
         let slid = self.slide(value);
-        self.mem.write(ptr, slid.into());
+        self.mem.write(ptr, crate::abi64::guest_address(slid));
     }
 
     fn rebase_opcodes(&mut self, ops: Data) -> Res<()> {
@@ -415,7 +415,7 @@ impl Loader<'_> {
                         } else {
                             self.load_addr.wrapping_add(target as u32)
                         };
-                        self.write(addr, target.into());
+                        self.write(addr, crate::abi64::guest_address(target));
                     } else {
                         let (ref symbol, optional, addend) = *import_list
                             .get(value as usize & 0xff_ffff)

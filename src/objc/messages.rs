@@ -13,7 +13,7 @@
 
 use super::{id, nil, Class, ObjC, IMP, SEL};
 use crate::abi::{CallFromHost, GuestRet};
-use crate::abi64::is_64bit;
+use crate::abi64::{guest_address, is_64bit};
 use crate::environment::ThreadId;
 use crate::libc::pthread::cond::{
     pthread_cond_broadcast, pthread_cond_destroy, pthread_cond_init, pthread_cond_t,
@@ -242,7 +242,7 @@ fn objc_msgSend_inner(
                 let target = find_other_receiver(env, receiver, selector);
                 env.cpu.restore_arguments(regs);
                 if target != nil {
-                    env.cpu.x_mut()[0] = target.to_bits().into();
+                    env.cpu.x_mut()[0] = guest_address(target.to_bits());
                     objc_msgSend_inner(env, target, selector, None, tolerate_type_mismatch, true);
                     return;
                 }
@@ -467,7 +467,7 @@ pub(super) fn objc_msgSendSuper2(
 
     // Rewrite first argument to match the normal ABI.
     if is_64bit() {
-        env.cpu.x_mut()[0] = receiver.to_bits().into();
+        env.cpu.x_mut()[0] = guest_address(receiver.to_bits());
     } else {
         crate::abi::write_next_arg(&mut 0, env.cpu.regs_mut(), &mut env.mem, receiver);
     }

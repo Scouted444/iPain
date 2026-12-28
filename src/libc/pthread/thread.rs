@@ -5,6 +5,7 @@
  */
 //! Threads.
 
+use crate::abi64::LongValue;
 use crate::abi64::LongUInt;
 use crate::abi::GuestFunction;
 use crate::dyld::{export_c_func, FunctionExports};
@@ -360,9 +361,15 @@ fn pthread_mach_thread_np(env: &mut Environment, thread: pthread_t) -> mach_port
 }
 
 /// Undocumented Darwin function that returns stack's "bottom" address
-fn pthread_get_stackaddr_np(env: &mut Environment, thread: pthread_t) -> MutVoidPtr {
+fn pthread_get_stackaddr_np(env: &mut Environment, thread: pthread_t) -> LongValue {
     let thread_id = State::get(env).threads.get(&thread).unwrap().thread_id;
-    Ptr::from_bits(*env.threads[thread_id].stack.as_ref().unwrap().end())
+    let end = *env.threads[thread_id].stack.as_ref().unwrap().end();
+    LongValue(if crate::abi64::is_64bit() {
+        // This might be the end of the app's memory.
+        i64::from(end) + 1 + (1 << 32)
+    } else {
+        end.into()
+    })
 }
 /// Undocumented Darwin function that returns stack's size
 fn pthread_get_stacksize_np(env: &mut Environment, thread: pthread_t) -> GuestUSize {

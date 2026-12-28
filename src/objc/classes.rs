@@ -10,7 +10,7 @@
 //! Resources:
 //! - [[objc explain]: Classes and metaclasses](http://www.sealiesoftware.com/blog/archive/2009/04/14/objc_explain_Classes_and_metaclasses.html), especially [the PDF diagram](http://www.sealiesoftware.com/blog/class%20diagram.pdf)
 
-use crate::abi64::{is_64bit, ptr_size};
+use crate::abi64::{guest_address, is_64bit, ptr_size};
 use super::{
     id, ivar_list_t, method_list_t, nil, objc_object, AnyHostObject, HostIMP, HostObject, ObjC,
     IMP, SEL,
@@ -577,15 +577,15 @@ impl ObjC {
         const DATA_SIZE: GuestUSize = 80;
         let class: Class = mem.calloc(CLASS_SIZE + DATA_SIZE).cast();
         mem.write(class, objc_object { isa });
-        let words: MutPtr<u32> = class.cast();
-        let data = words + CLASS_SIZE / 4;
-        mem.write(words + 8, data.to_bits());
+        let fields: MutPtr<MutVoidPtr> = class.cast();
+        let data: MutPtr<u32> = (fields + CLASS_SIZE / 8).cast();
+        mem.write(fields + 4, data.cast());
         if let Some(object) = object.as_any().downcast_ref::<ClassHostObject>() {
-            mem.write(words + 2, object.superclass.to_bits());
+            mem.write(fields + 1, object.superclass.cast());
             mem.write(data + 1, object.instance_start);
             mem.write(data + 2, object.instance_size);
             let name = mem.alloc_and_write_cstr(object.name.as_bytes());
-            mem.write(data + 6, name.to_bits());
+            mem.write(data.cast::<MutVoidPtr>() + 3, name.cast());
         }
         class
     }
@@ -1162,8 +1162,8 @@ fn name_class(env: &mut Environment, class: Class) {
     } else {
         name
     };
-    env.mem.write(data + 3, name.to_bits().into());
-    env.mem.write(meta_data + 3, name.to_bits().into());
+    env.mem.write(data + 3, guest_address(name.to_bits()));
+    env.mem.write(meta_data + 3, guest_address(name.to_bits()));
 }
 /// Swift calls this for classes that it created, or whose layout changed.
 pub(super) fn _objc_realizeClassFromSwift(

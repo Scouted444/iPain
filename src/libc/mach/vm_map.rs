@@ -48,8 +48,7 @@ pub fn vm_allocate(
         };
         return match result {
             Ok(ptr) => {
-                env.mem
-                    .write(address_ptr, crate::abi64::LongUInt(ptr.to_bits()));
+                env.mem.write(address_ptr.cast(), ptr);
                 KERN_SUCCESS
             }
             Err(_) => 3, // KERN_NO_SPACE

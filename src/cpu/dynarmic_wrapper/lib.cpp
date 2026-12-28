@@ -342,8 +342,9 @@ public:
   }
 };
 
-// 64-bit mode. The guest still only gets 4GiB of memory: everything is loaded
-// at a low address, so the upper half of every pointer is zero.
+// 64-bit mode. The guest still only gets 4GiB of memory, but it's at an address
+// that starts with 1. The upper half is ignored, except that anything above that
+// doesn't exist.
 class Environment64 final : public Dynarmic::A64::UserCallbacks {
   using VAddr64 = Dynarmic::A64::VAddr;
   using Vector = Dynarmic::A64::Vector;
@@ -363,7 +364,7 @@ private:
   template <typename T, typename F> T read(VAddr64 addr, F f) {
     bool error = true;
     T value{};
-    if ((addr >> 32) == 0) {
+    if ((addr >> 32) <= 1) {
       value = f(mem, VAddr(addr), &error);
     }
     if (error) {
@@ -372,7 +373,7 @@ private:
     return value;
   }
   template <typename T, typename F> void write(VAddr64 addr, T value, F f) {
-    if ((addr >> 32) != 0 || f(mem, VAddr(addr), value)) {
+    if ((addr >> 32) > 1 || f(mem, VAddr(addr), value)) {
       fault(addr);
     }
   }
@@ -395,7 +396,7 @@ private:
   std::optional<std::uint32_t> MemoryReadCode(VAddr64 a) override {
     bool error = true;
     std::uint32_t value = 0;
-    if ((a >> 32) == 0) {
+    if ((a >> 32) <= 1) {
       value = touchHLE_cpu_read_u32(mem, VAddr(a), &error);
     }
     return error ? std::nullopt : std::optional(value);
@@ -491,7 +492,8 @@ private:
 };
 
 class DynarmicWrapper64 final : public CpuBase {
-  static constexpr size_t ADDRESS_BITS = 32;
+  static constexpr size_t ADDRESS_BITS = 33;
+  static constexpr std::uint64_t UPPER = std::uint64_t(1) << 32;
   static constexpr size_t PAGE_BITS = 12;
 
   Environment64 env;
@@ -523,7 +525,11 @@ public:
     if (direct_memory_access_ptr) {
       page_table.assign(size_t(1) << (ADDRESS_BITS - PAGE_BITS),
                         direct_memory_access_ptr);
+      size_t half = page_table.size() / 2;
+      std::fill_n(page_table.begin() + half, half,
+                  (void *)((char *)direct_memory_access_ptr - UPPER));
       std::fill_n(page_table.begin(), null_page_count, nullptr);
+      std::fill_n(page_table.begin() + half, null_page_count, nullptr);
       config.page_table = page_table.data();
       config.page_table_address_space_bits = ADDRESS_BITS;
       config.absolute_offset_page_table = true;
@@ -531,6 +537,10 @@ public:
     }
     cpu = std::make_unique<Dynarmic::A64::Jit>(config);
     env.cpu = cpu.get();
+  }
+
+  static std::uint64_t address(std::uint32_t value) {
+    return value ? UPPER | value : 0;
   }
 
   const std::uint32_t *regs() const override { return regs32.data(); }
@@ -545,7 +555,7 @@ public:
   void set_cpsr(std::uint32_t) override {}
 
   void invalidate_cache_range(VAddr start, std::uint32_t size) override {
-    cpu->InvalidateCacheRange(start, size);
+    cpu->InvalidateCacheRange(UPPER | start, size);
   }
 
   void swap_context(touchHLE_DynarmicContext *context) override {
@@ -559,15 +569,15 @@ public:
   }
 
   std::int32_t run_or_step(touchHLE_Mem *mem, std::uint64_t *ticks) override {
-    x_regs[29] = regs32[7];
-    x_regs[30] = regs32[14];
+    x_regs[29] = address(regs32[7]);
+    x_regs[30] = address(regs32[14]);
     cpu->SetRegisters(x_regs);
     std::array<Dynarmic::A64::Vector, 32> vectors;
     static_assert(sizeof(vectors) == sizeof(v_regs));
     std::memcpy(&vectors, &v_regs, sizeof(vectors));
     cpu->SetVectors(vectors);
-    cpu->SetSP(regs32[13]);
-    cpu->SetPC(regs32[15]);
+    cpu->SetSP(address(regs32[13]));
+    cpu->SetPC(address(regs32[15]));
     cpu->SetPstate(pstate);
 
     env.mem = mem;

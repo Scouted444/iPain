@@ -12,7 +12,7 @@
 //! See also: [crate::mem::SafeRead] and [crate::mem::SafeWrite].
 
 use crate::abi64::{
-    is_64bit, layout_of, read_float_return, read_int_return, scratch_space, write_int_return,
+    guest_address, is_64bit, layout_of, read_float_return, read_int_return, scratch_space, write_int_return, Layout,
     ArgReader, ArgWriter, ReturnStyle,
 };
 use crate::cpu::Cpu;
@@ -429,7 +429,7 @@ fn reserve_return_value<R: GuestRet>(env: &mut Environment) -> GuestUSize {
     let regs = env.cpu.regs_mut();
     regs[Cpu::SP] = (regs[Cpu::SP] - layout_of::<R>().size(size)) & !15;
     let ptr = regs[Cpu::SP];
-    env.cpu.x_mut()[8] = ptr.into();
+    env.cpu.x_mut()[8] = guest_address(ptr);
     ptr
 }
 
@@ -751,7 +751,7 @@ pub trait GuestRet: std::fmt::Debug + Sized {
         let Some(size) = Self::SIZE_IN_MEM else {
             let mut regs = [0u32; 2];
             self.to_regs(&mut regs);
-            return write_int_return(&mut env.cpu, regs[0], false);
+            return write_int_return(&mut env.cpu, regs[0], layout_of::<Self>());
         };
         let layout = layout_of::<Self>();
         let style = ReturnStyle::of(layout, size);
@@ -865,7 +865,7 @@ impl GuestRet for i32 {
         regs[0] = self as u32;
     }
     fn to_64(self, env: &mut Environment, _ptr: GuestUSize) {
-        write_int_return(&mut env.cpu, self as u32, true)
+        write_int_return(&mut env.cpu, self as u32, Layout::Signed(1))
     }
 }
 

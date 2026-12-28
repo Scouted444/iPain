@@ -84,7 +84,7 @@ fn mmap(
     assert!(!env.libc_state.mman.mmap_allocations.contains_key(&ptr));
     env.libc_state.mman.mmap_allocations.insert(ptr, len);
 
-    LongValue(ptr.to_bits().into())
+    LongValue(crate::abi64::guest_address(ptr.to_bits()) as i64)
 }
 
 const MAP_FAILED: LongValue = LongValue(-1);
@@ -134,7 +134,7 @@ fn mmap_64(
             return MAP_FAILED;
         }
     }
-    LongValue(ptr.to_bits().into())
+    LongValue(crate::abi64::guest_address(ptr.to_bits()) as i64)
 }
 
 fn munmap(env: &mut Environment, addr: MutVoidPtr, len: GuestUSize) -> i32 {
