@@ -1,17 +1,16 @@
 #!/bin/bash
-# The Swift runtime from swift.org's own (Apache-licensed) toolchain
+# The Swift runtime from swift.org's own (Apache-licensed) toolchains
 set -ex
-V=${1:-6.0.3}
-curl -sSL -o swift.pkg https://download.swift.org/swift-$V-release/xcode/swift-$V-RELEASE/swift-$V-RELEASE-osx.pkg
-pkgutil --expand-full swift.pkg x >/dev/null
-find x -type d -name "iphoneos*" 
-T=$(find x -type d -path "*/usr/lib/swift/iphoneos" | head -1)
-ls -la "$T" "$T/../../swift-5.0/iphoneos" "$T/../../swift-5.5/iphoneos" || true
-mkdir -p out
-for f in "$T"/*.dylib "$T"/../../swift-5.*/iphoneos/*.dylib; do
-	[ -f "$f" ] || continue
-	d=out/$(basename $(dirname $(dirname "$f"))); mkdir -p $d
-	lipo "$f" -thin arm64 -output $d/$(basename $f) || cp "$f" $d/
-done
-find x -name "LICENSE*" -path "*swift*" | head
+get() { # version, output
+	curl -fsSL -o swift.pkg https://download.swift.org/swift-$1-release/xcode/swift-$1-RELEASE/swift-$1-RELEASE-osx.pkg
+	rm -rf x; pkgutil --expand-full swift.pkg x >/dev/null
+	mkdir -p out/$2
+	for f in $(find x -type f -path "*/usr/lib/swift/iphoneos/*.dylib"); do
+		lipo "$f" -thin arm64 -output out/$2/$(basename $f) 2>/dev/null || cp "$f" out/$2/
+	done
+	find x -name "LICENSE*" | head -3
+}
+get 6.0.3 core
+# The last version in which the parts for Apple's frameworks were still open
+for v in 5.3.3 5.2.5 5.1.5; do get $v overlays-$v || true; done
 ls -laR out
