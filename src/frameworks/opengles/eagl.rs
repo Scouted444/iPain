@@ -32,6 +32,7 @@ pub const kEAGLDrawablePropertyColorFormat: &str = "ColorFormat";
 pub const kEAGLDrawablePropertyRetainedBacking: &str = "RetainedBacking";
 pub const kEAGLColorFormatRGBA8: &str = "RGBA8";
 pub const kEAGLColorFormatRGB565: &str = "RGB565";
+pub const kEAGLColorFormatSRGBA8: &str = "SRGBA8";
 
 pub const CONSTANTS: ConstantExports = &[
     (
@@ -50,6 +51,10 @@ pub const CONSTANTS: ConstantExports = &[
         "_kEAGLColorFormatRGB565",
         HostConstant::NSString(kEAGLColorFormatRGB565),
     ),
+    (
+        "_kEAGLColorFormatSRGBA8",
+        HostConstant::NSString(kEAGLColorFormatSRGBA8),
+    ),
 ];
 
 type EAGLRenderingAPI = u32;
@@ -61,6 +66,8 @@ const kEAGLRenderingAPIOpenGLES3: EAGLRenderingAPI = 3;
 
 pub(super) struct EAGLContextHostObject {
     pub(super) gles_ctx: Option<Box<dyn GLESContext>>,
+    /// Used instead for OpenGL ES 2 and 3
+    pub(super) es3: Option<super::es3::Context>,
     /// Mapping of OpenGL ES renderbuffer names to `EAGLDrawable` instances
     /// (always `CAEAGLLayer*`). Retains the instance so it won't dangle.
     renderbuffer_drawable_bindings: Rc<RefCell<HashMap<GLuint, id>>>,
@@ -79,6 +86,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 + (id)allocWithZone:(crate::objc::NSZonePtr)_zone {
     let host_object = Box::new(EAGLContextHostObject {
         gles_ctx: None,
+        es3: None,
         renderbuffer_drawable_bindings: Rc::new(RefCell::new(HashMap::new())),
         fps_counter: None,
         next_frame_due: None,
@@ -111,12 +119,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)initWithAPI:(EAGLRenderingAPI)api sharegroup:(id)group {
     if api != kEAGLRenderingAPIOpenGLES1 {
-        log!(
-            "TODO: App requested EAGL initWithAPI:{} sharegroup:{:?}, returning nil as we only support API 1 for now",
-            api,
-            group
-        );
-        return nil;
+        return init_es3(env, this, api, group);
     }
 
     if group == nil {
@@ -153,11 +156,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)initWithAPI:(EAGLRenderingAPI)api {
     if api != kEAGLRenderingAPIOpenGLES1 {
-        log!(
-            "TODO: App requested EAGL initWithAPI:{}, returning nil as we only support API 1 for now",
-            api
-        );
-        return nil;
+        return init_es3(env, this, api, nil);
     }
 
     let mut gles1_ins = create_gles1_ctx(env);
@@ -174,9 +173,16 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (EAGLRenderingAPI)API {
-    // TODO: support later API versions
-    kEAGLRenderingAPIOpenGLES1
+    env.objc.borrow::<EAGLContextHostObject>(this)
+        .es3
+        .as_ref()
+        .map_or(kEAGLRenderingAPIOpenGLES1, |context| context.api())
 }
+
+- (bool)isMultiThreaded { false }
+- (())setMultiThreaded:(bool)_multi_threaded {}
+- (())setDebugLabel:(id)_label {}
+- (id)debugLabel { nil }
 
 - (id)sharegroup {
     // We use object itself as the sharegroup.
@@ -200,6 +206,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (bool)renderbufferStorage:(NSUInteger)target
                fromDrawable:(id)drawable { // EAGLDrawable (always CAEAGLayer*)
+    if env.objc.borrow::<EAGLContextHostObject>(this).es3.is_some() {
+        return es3_storage(env, this, drawable);
+    }
     assert!(drawable != nil); // TODO: handle unbinding
 
     assert!(target == gles11::RENDERBUFFER_OES);
@@ -261,6 +270,13 @@ pub const CLASSES: ClassExports = objc_classes! {
     true
 }
 
+- (bool)presentRenderbuffer:(NSUInteger)target afterMinimumDuration:(f64)_duration {
+    msg![env; this presentRenderbuffer:target]
+}
+- (bool)presentRenderbuffer:(NSUInteger)target atTime:(f64)_time {
+    msg![env; this presentRenderbuffer:target]
+}
+
 - (bool)presentRenderbuffer:(NSUInteger)target {
     assert!(target == gles11::RENDERBUFFER_OES);
 
@@ -275,6 +291,24 @@ pub const CLASSES: ClassExports = objc_classes! {
             .fps_counter
             .get_or_insert_with(FpsCounter::start)
             .count_frame(format_args!("EAGLContext {this:?}"));
+    }
+
+    if env.objc.borrow::<EAGLContextHostObject>(this).es3.is_some() {
+        let renderbuffer = super::es3::current_renderbuffer(env, this);
+        let layer = env
+            .objc
+            .borrow::<EAGLContextHostObject>(this)
+            .renderbuffer_drawable_bindings
+            .borrow()
+            .get(&renderbuffer)
+            .copied();
+        if let Some(layer) = layer {
+            super::es3::present(env, this, renderbuffer, layer);
+        }
+        if let Some(sleep_for) = sleep_for {
+            env.sleep(sleep_for);
+        }
+        return layer.is_some();
     }
 
     let fullscreen_layer = find_fullscreen_eagl_layer(env);
@@ -363,6 +397,64 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 
 };
+
+/// Set up a context for OpenGL ES 2 or 3.
+fn init_es3(env: &mut Environment, this: id, api: EAGLRenderingAPI, group: id) -> id {
+    // The other context can't stay borrowed.
+    let mut shared = if group == nil {
+        None
+    } else {
+        let group = env.objc.borrow_mut::<EAGLContextHostObject>(group);
+        group
+            .es3
+            .take()
+            .map(|context| (context, group.renderbuffer_drawable_bindings.clone()))
+    };
+    let context = if api > kEAGLRenderingAPIOpenGLES3 {
+        None
+    } else {
+        super::es3::Context::new(env, api, shared.as_ref().map(|(context, _)| context))
+    };
+    if let Some((context, bindings)) = shared.take() {
+        env.objc.borrow_mut::<EAGLContextHostObject>(group).es3 = Some(context);
+        env.objc
+            .borrow_mut::<EAGLContextHostObject>(this)
+            .renderbuffer_drawable_bindings = bindings;
+    }
+    if context.is_none() {
+        release(env, this);
+        return nil;
+    }
+    env.objc.borrow_mut::<EAGLContextHostObject>(this).es3 = context;
+    this
+}
+
+fn es3_storage(env: &mut Environment, this: id, drawable: id) -> bool {
+    let renderbuffer = super::es3::current_renderbuffer(env, this);
+    let bindings = env
+        .objc
+        .borrow::<EAGLContextHostObject>(this)
+        .renderbuffer_drawable_bindings
+        .clone();
+    let old = if drawable == nil {
+        bindings.borrow_mut().remove(&renderbuffer)
+    } else {
+        retain(env, drawable);
+        bindings.borrow_mut().insert(renderbuffer, drawable)
+    };
+    if let Some(old) = old {
+        release(env, old);
+    }
+    if drawable == nil {
+        return true;
+    }
+    let properties: id = msg![env; drawable drawableProperties];
+    let key = get_static_str(env, kEAGLDrawablePropertyColorFormat);
+    let srgb = get_static_str(env, kEAGLColorFormatSRGBA8);
+    let format: id = msg![env; properties objectForKey:key];
+    let is_srgb = format != nil && msg![env; format isEqual:srgb];
+    super::es3::renderbuffer_storage(env, this, drawable, is_srgb)
+}
 
 /// Implement framerate limiting.
 ///

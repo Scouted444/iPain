@@ -61,6 +61,7 @@ pub(super) struct CALayerHostObject {
     pub(super) drawable_properties: id,
     /// For CAEAGLLayer only (internal state for compositor)
     pub(super) presented_pixels: Option<(Vec<u8>, u32, u32)>,
+    contents_scale: Option<CGFloat>,
     /// Internal, only exposed when calling `drawLayer:inContext:`
     pub(super) cg_context: Option<CGContextRef>,
     /// Internal state for compositor
@@ -139,6 +140,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         contents: nil,
         drawable_properties: nil,
         presented_pixels: None,
+        contents_scale: None,
         cg_context: None,
         gles_texture: None,
         gles_texture_is_up_to_date: false,
@@ -440,8 +442,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (())setShadowPath:(id)_path {}
 - (())setShouldRasterize:(bool)_should {}
 - (())setRasterizationScale:(CGFloat)_scale {}
-- (())setContentsScale:(CGFloat)_scale {}
-- (CGFloat)contentsScale { env.options.scale_hack.get() as CGFloat }
+- (())setContentsScale:(CGFloat)scale {
+    env.objc.borrow_mut::<CALayerHostObject>(this).contents_scale = Some(scale);
+}
+- (CGFloat)contentsScale {
+    match env.objc.borrow::<CALayerHostObject>(this).contents_scale {
+        Some(scale) if crate::abi64::is_64bit() => scale,
+        _ => env.options.scale_hack.get() as CGFloat,
+    }
+}
 - (())setMaskedCorners:(NSUInteger)_corners {}
 - (())setCornerCurve:(id)_curve {}
 - (())setAllowsEdgeAntialiasing:(bool)_allows {}

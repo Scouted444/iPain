@@ -159,6 +159,30 @@ fn init_common(env: &mut Environment, this: id) -> id {
     this
 }
 
+/// Remove a view from its superview.
+fn detach(env: &mut Environment, this: id) {
+    let &mut UIViewHostObject {
+        ref mut superview,
+        layer: this_layer,
+        ..
+    } = env.objc.borrow_mut(this);
+    let superview = std::mem::take(superview);
+    if superview == nil {
+        return;
+    }
+    () = msg![env; this_layer removeFromSuperlayer];
+
+    let UIViewHostObject { ref mut subviews, .. } = env.objc.borrow_mut(superview);
+    let idx = subviews.iter().position(|&subview| subview == this).unwrap();
+    let subview = subviews.remove(idx);
+    assert!(subview == this);
+    release(env, this);
+}
+
+pub fn view_controller_of(env: &Environment, view: id) -> id {
+    env.objc.borrow::<UIViewHostObject>(view).view_controller
+}
+
 pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
@@ -614,22 +638,9 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())removeFromSuperview {
-    let &mut UIViewHostObject {
-        ref mut superview,
-        layer: this_layer,
-        ..
-    } = env.objc.borrow_mut(this);
-    let superview = std::mem::take(superview);
-    if superview == nil {
-        return;
+    if env.objc.borrow::<UIViewHostObject>(this).superview != nil {
+        crate::modern::view::remove_subview(env, this, |env| detach(env, this));
     }
-    () = msg![env; this_layer removeFromSuperlayer];
-
-    let UIViewHostObject { ref mut subviews, .. } = env.objc.borrow_mut(superview);
-    let idx = subviews.iter().position(|&subview| subview == this).unwrap();
-    let subview = subviews.remove(idx);
-    assert!(subview == this);
-    release(env, this);
 }
 
 - (())dealloc {

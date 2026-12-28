@@ -164,6 +164,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (())viewWillAppear:(bool)animated {
     log_dbg!("[(UIViewController*){:?} viewWillAppear:{}]", this, animated);
+    crate::modern::view::controller_visibility_changed(env, this, true);
 }
 - (())viewDidAppear:(bool)animated {
     log_dbg!("[(UIViewController*){:?} viewDidAppear:{}]", this, animated);
@@ -173,6 +174,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (())viewDidDisappear:(bool)animated {
     log_dbg!("[(UIViewController*){:?} viewDidDisappear:{}]", this, animated);
+    crate::modern::view::controller_visibility_changed(env, this, false);
 }
 
 - (())setTitle:(id)title { // NSString *

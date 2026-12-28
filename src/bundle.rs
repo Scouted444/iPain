@@ -307,22 +307,29 @@ impl Bundle {
     }
 
     pub fn device_family_array(&self) -> Vec<DeviceFamily> {
-        self.plist
+        let mut families: Vec<DeviceFamily> = Vec::new();
+        for family in self
+            .plist
             .get("UIDeviceFamily")
-            .map(|v| {
-                v.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|o| {
-                        DeviceFamily::try_from(match o {
-                            Value::Integer(i) => i.as_unsigned().unwrap(),
-                            Value::String(s) => s.parse().unwrap(),
-                            _ => unreachable!(),
-                        })
-                        .unwrap()
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|| vec![DeviceFamily::iPhone])
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let number = match family {
+                Value::Integer(i) => i.as_unsigned(),
+                Value::String(s) => s.parse().ok(),
+                _ => None,
+            };
+            // There can also be ones like the Apple TV and the Mac.
+            if let Some(Ok(family)) = number.map(DeviceFamily::try_from) {
+                if !families.contains(&family) {
+                    families.push(family);
+                }
+            }
+        }
+        if families.is_empty() {
+            families.push(DeviceFamily::iPhone);
+        }
+        families
     }
 }

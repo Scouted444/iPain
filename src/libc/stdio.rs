@@ -621,6 +621,19 @@ fn setbuf(env: &mut Environment, file_ptr: MutPtr<FILE>, buf: ConstPtr<u8>) {
     );
 }
 
+fn fdopen(env: &mut Environment, fd: posix_io::FileDescriptor, _mode: ConstPtr<u8>) -> MutPtr<FILE> {
+    let res = env.mem.alloc_and_write(FILE { fd });
+    State::get_mut(env).file_streams.insert(
+        res,
+        FILEHostObject {
+            pushbacks: Vec::new(),
+            lock_count: 0,
+            owning_thread: None,
+        },
+    );
+    res
+}
+
 fn tmpfile(env: &mut Environment) -> MutPtr<FILE> {
     // TODO: use `/tmp` instead of app specific tmp location
     let tmp_dir = env.fs.home_directory().join("tmp");
@@ -775,6 +788,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(remove(_)),
     export_c_func!(setbuf(_, _)),
     export_c_func!(tmpfile()),
+    export_c_func!(fdopen(_, _)),
     // POSIX-specific functions
     export_c_func!(fileno(_)),
     export_c_func!(flockfile(_)),

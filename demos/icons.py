@@ -15,3 +15,8 @@ for i in range(420):
     a = i * 0.31; r = 8 + i * 0.17; s = 1.0 + i % 3 * 0.7; x, y = 90 + math.cos(a) * r + math.sin(i * 1.7) * 6, 90 + math.sin(a) * r * 0.8 + math.cos(i * 2.3) * 6; m = i / 420
     d.ellipse(((x - s) * k, (y - s) * k, (x + s) * k, (y + s) * k), fill=(int(250 - 200 * m), int(170 - 60 * m), int(80 + 130 * m)))
 save(im, "swarm")
+im = Image.new("RGB", (n * k, n * k), (237, 227, 204)); d = ImageDraw.Draw(im)
+for i in range(9):
+    x, y = i % 3 * 50 + 21, i // 3 * 50 + 21; s = (0, 5, 2, 6, 1, 4, 3, 0, 5)[i]
+    d.rounded_rectangle(((x + s) * k, (y + s) * k, (x + 38 - s) * k, (y + 38 - s) * k), 5 * k, fill=((216, 95, 63), (240, 168, 74), (106, 179, 107), (60, 128, 160))[(i * 7 + i // 3) % 4])
+save(im, "tiles")

@@ -73,6 +73,10 @@ struct ControllerState {
     presented: id,
     /// Weak reference
     presenting: id,
+    /// Between `viewWillAppear:` and `viewDidDisappear:`
+    visible: bool,
+    /// What [beginAppearanceTransition:animated:] was called with
+    transition: Option<(bool, bool)>,
 }
 
 fn view_state(env: &mut Environment, view: id) -> &mut ViewState {
@@ -297,8 +301,87 @@ pub fn subview_added(env: &mut Environment, superview: id, view: id) {
                 did_move_to_window(env, subview);
             }
         }
+        let appeared = child_controllers_in(env, view, /* visible: */ false);
+        for &controller in &appeared {
+            () = msg![env; controller viewWillAppear:false];
+            controller_state(env, controller).visible = true;
+        }
         did_move_to_window(env, view);
+        for controller in appeared {
+            () = msg![env; controller viewDidAppear:false];
+        }
     }
+}
+
+/// Called by `UIView` for removing a view from its superview. Everything that
+/// has to happen before and after the removal is done here.
+pub fn remove_subview(env: &mut Environment, view: id, remove: impl FnOnce(&mut Environment)) {
+    let window: id = msg![env; view window];
+    if window == nil || !crate::abi64::is_64bit() {
+        return remove(env);
+    }
+    retain(env, view);
+    let disappeared = child_controllers_in(env, view, /* visible: */ true);
+    for &controller in &disappeared {
+        retain(env, controller);
+        () = msg![env; controller viewWillDisappear:false];
+    }
+    remove(env);
+    fn left_window(env: &mut Environment, view: id) {
+        () = msg![env; view didMoveToWindow];
+        for subview in ui_view::subviews_of(env, view) {
+            left_window(env, subview);
+        }
+    }
+    let window: id = msg![env; view window];
+    if window == nil {
+        left_window(env, view);
+    }
+    () = msg![env; view didMoveToSuperview];
+    for controller in disappeared {
+        () = msg![env; controller viewDidDisappear:false];
+        controller_state(env, controller).visible = false;
+        release(env, controller);
+    }
+    release(env, view);
+}
+
+/// Find the view controllers in a part of the view hierarchy that have to be
+/// told that they (dis)appear. For those that aren't in a container, and for
+/// those in the containers that are part of iOS, something else does this.
+fn child_controllers_in(env: &mut Environment, view: id, visible: bool) -> Vec<id> {
+    let mut res = Vec::new();
+    let mut views = vec![view];
+    while let Some(view) = views.pop() {
+        views.extend(ui_view::subviews_of(env, view));
+        let controller = ui_view::view_controller_of(env, view);
+        if controller == nil {
+            continue;
+        }
+        let &mut ControllerState {
+            parent,
+            visible: is_visible,
+            ..
+        } = controller_state(env, controller);
+        if parent == nil || is_visible != visible {
+            continue;
+        }
+        let sel = env
+            .objc
+            .register_host_selector("_ip_managesAppearance".to_string(), &mut env.mem);
+        if msg![env; parent respondsToSelector:sel]
+            || !msg![env; parent shouldAutomaticallyForwardAppearanceMethods]
+        {
+            continue;
+        }
+        res.push(controller);
+    }
+    res
+}
+
+/// Called by `UIViewController`'s own `viewWillAppear:` etc.
+pub fn controller_visibility_changed(env: &mut Environment, controller: id, visible: bool) {
+    controller_state(env, controller).visible = visible;
 }
 
 // === View controllers ===
@@ -926,6 +1009,22 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
 
 - (id)parentViewController {
     controller_state(env, this).parent
+}
+- (bool)shouldAutomaticallyForwardAppearanceMethods { true }
+- (())beginAppearanceTransition:(bool)appearing animated:(bool)animated {
+    controller_state(env, this).transition = Some((appearing, animated));
+    if appearing {
+        msg![env; this viewWillAppear:animated]
+    } else {
+        msg![env; this viewWillDisappear:animated]
+    }
+}
+- (())endAppearanceTransition {
+    match controller_state(env, this).transition.take() {
+        Some((true, animated)) => msg![env; this viewDidAppear:animated],
+        Some((false, animated)) => msg![env; this viewDidDisappear:animated],
+        None => (),
+    }
 }
 - (id)childViewControllers {
     let children = controller_state(env, this).children.clone();

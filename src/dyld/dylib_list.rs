@@ -89,7 +89,9 @@ mod tests {
             .copied()
             .flatten()
         {
-            if !seen.insert(function_name) {
+            // OpenGL ES 1.1 has functions with the same names as later versions,
+            // see `crate::frameworks::opengles::dispatching`.
+            if !seen.insert(function_name) && !function_name.starts_with("_gl") {
                 panic!("Found duplicate function export {function_name}");
             }
         }

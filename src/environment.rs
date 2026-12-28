@@ -294,16 +294,21 @@ fn generate_binary_load_order(graph: &[BinaryDependencyNode]) -> Result<Vec<usiz
 static ENVIRONMENT_INSTANCE_EXISTS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Load a 64-bit app and all the libraries that come with it.
 /// Some code accesses thread-specific data without asking the system where it
 /// is. This is enough for all slots.
 const THREAD_BLOCK_SIZE: GuestUSize = 1024 * 8;
 
 /// Some libraries of iOS are open source, so there can be a real copy of them.
-fn open_source_library(path: &str) -> Option<Vec<u8>> {
-    use std::io::Read;
+/// Returns where it is among those.
+fn open_source_library(path: &str) -> Option<String> {
     let name = path.rsplit('/').next()?;
+    let is_system = path.starts_with("/usr/lib/");
     let file = match name {
+        "libz.dylib" | "libz.1.dylib" if is_system => "libz.1.dylib".to_string(),
+        _ if is_system && name.starts_with("libz.1.") => "libz.1.dylib".to_string(),
+        _ if is_system && name.starts_with("libbz2.") => "libbz2.1.0.dylib".to_string(),
+        "libsqlite3.dylib" | "libsqlite3.0.dylib" if is_system => "libsqlite3.dylib".to_string(),
+        "libxml2.dylib" | "libxml2.2.dylib" if is_system => "libxml2.2.dylib".to_string(),
         "libc++.1.dylib" | "libc++abi.dylib" | "libunwind.dylib" => "libc++.1.dylib".to_string(),
         // Not a library that the open-source Swift has, just enough for apps
         // that use it for launching.
@@ -312,15 +317,18 @@ fn open_source_library(path: &str) -> Option<Vec<u8>> {
         _ => return None,
     };
     let path = format!("{}/{file}", crate::paths::LIBRARIES_64_DIR);
+    crate::paths::ResourceFile::open(&path).ok().map(|_| path)
+}
+
+fn read_resource(path: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
     let mut bytes = Vec::new();
-    crate::paths::ResourceFile::open(&path)
-        .ok()?
-        .get()
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let mut file = crate::paths::ResourceFile::open(path).ok()?;
+    file.get().read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
+/// Load a 64-bit app and all the libraries that come with it.
 fn load_64bit_app(
     bundle: &bundle::Bundle,
     fs: &fs::Fs,
@@ -390,10 +398,17 @@ fn load_64bit_app(
         let found = candidates
             .into_iter()
             .find(|path| fs.is_file(fs::GuestPath::new(path)));
-        if !seen.insert(found.clone().unwrap_or(path.clone())) {
+        // The same library can be in the app too, and there must only be one.
+        let open_source = open_source_library(&path);
+        if !seen.insert(
+            open_source
+                .clone()
+                .or(found.clone())
+                .unwrap_or(path.clone()),
+        ) {
             continue;
         }
-        let (found, bytes) = if let Some(bytes) = open_source_library(&path) {
+        let (found, bytes) = if let Some(bytes) = open_source.and_then(|p| read_resource(&p)) {
             (path.clone(), bytes)
         } else if crate::dyld::DYLIB_LIST
             .iter()
@@ -401,16 +416,24 @@ fn load_64bit_app(
         {
             continue;
         } else if let Some(found) = found {
-            let bytes = fs
-                .read(fs::GuestPath::new(&found))
-                .map_err(|_| format!("Could not read {found:?}"))?;
+            let Ok(bytes) = fs.read(fs::GuestPath::new(&found)) else {
+                log!("Warning: could not read library {:?}", found);
+                continue;
+            };
             (found, bytes)
         } else {
             log!("Warning: app depends on missing library {:?}", path);
             continue;
         };
-        let mut dylib =
-            load(&bytes, &found).map_err(|e| format!("Could not load {path}: {e}"))?;
+        // The app might not need everything in it. If it does, that will be
+        // clear later.
+        let mut dylib = match load(&bytes, &found) {
+            Ok(dylib) => dylib,
+            Err(e) => {
+                log!("Warning: could not load library {:?}: {}", path, e);
+                continue;
+            }
+        };
         dylib.info64.as_mut().unwrap().deferred = deferred;
         queue.extend(dylib.dynamic_libraries.iter().cloned());
         dylibs.push(dylib);
@@ -489,21 +512,22 @@ impl Environment {
             // iPhone and iPad
             2 => {
                 if let Some(dfo) = device_family_override {
-                    assert!(device_family_array.contains(&dfo));
                     dfo
                 } else {
                     assert!(device_family_array.contains(&DeviceFamily::iPhone));
                     DeviceFamily::iPhone
                 }
             }
-            _ => unreachable!(),
+            // The list is empty, or something is wrong with it
+            _ => device_family_override.unwrap_or(DeviceFamily::iPhone),
         };
         // "iPhone" really means any iPhone. Newer apps expect bigger screens.
         let device_family = match (
             device_family,
             crate::modern::minimum_ios_version(&bundle),
         ) {
-            (DeviceFamily::iPhone, 11..) => DeviceFamily::iPhone8,
+            // The oldest version that apps for the iPhone 8 usually support
+            (DeviceFamily::iPhone, 9..) => DeviceFamily::iPhone8,
             (DeviceFamily::iPhone, 7..) => DeviceFamily::iPhone5,
             _ => device_family,
         };

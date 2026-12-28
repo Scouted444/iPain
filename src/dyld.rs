@@ -936,6 +936,7 @@ impl Dyld {
                 assert!(svc < Self::SVC_LAZY_LINK_RET_FLAG);
                 svc |= Self::SVC_LAZY_LINK_RET_FLAG;
             }
+            let f = crate::frameworks::opengles::dispatching(symbol, f);
             self.linked_host_functions.push((symbol, f));
 
             // Rewrite stub function to call this host function
@@ -1029,6 +1030,7 @@ impl Dyld {
         // Allocate an SVC ID for this host function
         let idx: u32 = self.linked_host_functions.len().try_into().unwrap();
         let svc = idx + Self::SVC_LINKED_FUNCTIONS_BASE;
+        let f = crate::frameworks::opengles::dispatching(symbol, f);
         let f: HostFunction = if is_64bit() && crate::abi64::function_returns_cgfloat(symbol) {
             Box::leak(Box::new(ReturnsCGFloat(f)))
         } else if is_64bit() && crate::abi64::function_takes_floats(symbol) {

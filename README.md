@@ -54,7 +54,7 @@ For Linux, `cargo build --release`. Run `target/release/iPain` from this directo
 | | |
 |---|---|
 | `src/abi64.rs`, `src/mach_o64.rs` | 64-bit apps. For the app, its memory is between 4 and 8 GB, and for iPain it's below 4 GB, so that most of touchHLE's code can stay the same, and differences in the layout of structures are taken care of in one place |
-| `libraries64/` | open-source libraries that are part of iOS: libc++, and those of Swift. The branch `guest-libraries` has what builds them, and the source code of the replacement for SwiftUI |
+| `libraries64/` | open-source libraries that are part of iOS: libc++, zlib, bzip2, SQLite, libxml2, and those of Swift. The branch `guest-libraries` has what builds them, and the source code of the replacement for SwiftUI |
 | `ios_support/` | modern UIKit, much of Foundation, and the outer part of Metal, written in Objective-C and C. It runs inside of the emulator. `build.sh` builds it without a Mac |
 | `src/metal/` | reads shader libraries (`metallib.rs`, `bitcode.rs`), translates them to GLSL (`translate.rs`) and draws with OpenGL 3.3 or 4.3 (`render.rs`). `msl/` compiles shaders from source |
 | `src/launcher/` | the library window |
@@ -64,7 +64,7 @@ Useful for development: `cargo test --release --lib`, and `METALLIB=file.metalli
 
 ## Licence
 
-Source code: [Mozilla Public License 2.0](LICENSE), like touchHLE. The libraries in `libraries64/` are under the Apache License 2.0 with exceptions for LLVM and Swift (see `libraries64/LICENSE.txt`). Because of some other libraries it contains, the finished program is under the GNU General Public License, version 3 or later. `iPain --copyright` shows the details.
+Source code: [Mozilla Public License 2.0](LICENSE), like touchHLE. The libraries in `libraries64/` are under the Apache License 2.0 with exceptions for LLVM and Swift (see `libraries64/LICENSE.txt`, which also has the licences of the C libraries). The files in `ios_support/musl/` come from the C library musl and are under the MIT license. Because of some other libraries it contains, the finished program is under the GNU General Public License, version 3 or later. `iPain --copyright` shows the details.
 
 Large parts of iPain's additions were written with AI. touchHLE doesn't accept such contributions, so please don't send any of this there, and don't bother its developers with problems in iPain.
 

@@ -190,6 +190,10 @@ pub enum GLVersion {
     /// OpenGL 3.3 core profile. Used by iPain for Metal.
     GL33Core,
     GL43Core,
+    /// The same with everything from older versions. Used by iPain for OpenGL ES
+    /// 2 and 3.
+    GL33Compat,
+    GL43Compat,
 }
 
 pub struct GLContext(sdl2::video::GLContext);
@@ -1208,6 +1212,14 @@ impl Window {
             GLVersion::GL43Core => {
                 attr.set_context_version(4, 3);
                 attr.set_context_profile(sdl2::video::GLProfile::Core);
+            }
+            GLVersion::GL33Compat => {
+                attr.set_context_version(3, 3);
+                attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
+            }
+            GLVersion::GL43Compat => {
+                attr.set_context_version(4, 3);
+                attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
             }
         }
 

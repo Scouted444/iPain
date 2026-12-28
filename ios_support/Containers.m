@@ -56,6 +56,7 @@ static void changed(void) { [[NSNotificationCenter defaultCenter] postNotificati
 static UIView *container_view(UIViewController *c) { _IPContainerView *v = [[_IPContainerView alloc] initWithFrame:[UIScreen mainScreen].bounds]; v->_controller = c; v.autoresizingMask = 18; v.backgroundColor = [UIColor whiteColor]; return v; }
 
 @implementation UINavigationController { NSMutableArray<UIViewController *> *_stack; UIViewController *_shown; BOOL _appeared; }
+- (void)_ip_managesAppearance {}
 - (instancetype)initWithNibName:(NSString *)n bundle:(NSBundle *)b { if ((self = [super initWithNibName:nil bundle:nil])) { _stack = [NSMutableArray new]; _navigationBar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, 320, 64)]; _navigationBar->_owner = self; } return self; }
 - (instancetype)init { return [self initWithNibName:nil bundle:nil]; }
 - (instancetype)initWithRootViewController:(UIViewController *)v { if ((self = [self initWithNibName:nil bundle:nil])) [self pushViewController:v animated:NO]; return self; }
@@ -104,6 +105,7 @@ static UIView *container_view(UIViewController *c) { _IPContainerView *v = [[_IP
 - (void)tabBarController:(id)c didSelectViewController:(id)v {}
 @end
 @implementation UITabBarController { UIViewController *_shown; BOOL _appeared; }
+- (void)_ip_managesAppearance {}
 - (instancetype)initWithNibName:(NSString *)n bundle:(NSBundle *)b { if ((self = [super initWithNibName:nil bundle:nil])) { _tabBar = [[UITabBar alloc] initWithFrame:CGRectMake(0, 0, 320, 49)]; _tabBar->_owner = self; } return self; } - (instancetype)init { return [self initWithNibName:nil bundle:nil]; }
 - (void)loadView { self.view = container_view(self); [self.view addSubview:_tabBar]; } - (void)viewDidLoad { [super viewDidLoad]; [self _show]; }
 - (void)setViewControllers:(NSArray *)v { for (UIViewController *c in _viewControllers) [c removeFromParentViewController]; _viewControllers = [v copy]; for (UIViewController *c in v) { [self addChildViewController:c]; [c didMoveToParentViewController:self]; } if (_selectedIndex >= v.count) _selectedIndex = 0; [self _show]; [_tabBar setNeedsLayout]; } - (void)setViewControllers:(NSArray *)v animated:(BOOL)a { self.viewControllers = v; }

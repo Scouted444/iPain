@@ -60,6 +60,7 @@
 	_drawable = nil;
 }
 - (void)drawRect:(CGRect)r {}
+- (void)displayLayer:(CALayer *)l {}
 - (id<CAMetalDrawable>)currentDrawable { return _drawable ?: (_drawable = [[self metalLayer] nextDrawable]); }
 - (id<MTLTexture>)texture:(NSUInteger)format { CGSize s = self.drawableSize; MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:s.width height:s.height mipmapped:NO]; d.usage = MTLTextureUsageRenderTarget; d.storageMode = 2; if (_sampleCount > 1) { d.textureType = 4; d.sampleCount = _sampleCount; } return [MTLCreateSystemDefaultDevice() newTextureWithDescriptor:d]; }
 - (id<MTLTexture>)depthStencilTexture { if (!_depth && _depthStencilPixelFormat) _depth = [self texture:_depthStencilPixelFormat]; return _depth; }

@@ -32,6 +32,16 @@ impl Format {
     pub fn has_stencil(&self) -> bool {
         self.format == gl::DEPTH_STENCIL
     }
+    /// Decompress a texture.
+    pub fn decode(
+        &self,
+        data: &[u8],
+        width: usize,
+        height: usize,
+        pixels: &mut [u32],
+    ) -> Result<(), &'static str> {
+        self.decoder.ok_or("It isn't compressed")?(data, width, height, pixels)
+    }
     pub fn is_integer(&self) -> bool {
         matches!(
             self.format,

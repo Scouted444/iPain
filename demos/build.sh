@@ -22,9 +22,10 @@ build() { # source, name, scene delegate
 build controls Controls SceneDelegate
 build cubes Cubes ""
 build swarm Swarm ""
+build tiles Tiles ""
 $LLVM_AS cubes.ll -o "$OUT/cubes.bc"
 python3 make_metallib.py "$OUT/Cubes/Payload/Cubes.app/default.metallib" "$OUT/cubes.bc" cube_vertex:0 cube_fragment:1
-for name in Controls Cubes Swarm; do
+for name in Controls Cubes Swarm Tiles; do
 	rm -f "$name.ipa"
 	(cd "$OUT/$name" && python3 -m zipfile -c "$name.ipa" Payload) && mv "$OUT/$name/$name.ipa" .
 done
