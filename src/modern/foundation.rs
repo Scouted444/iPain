@@ -7,12 +7,13 @@
 
 use crate::abi64::LongValue;
 use crate::abi::CallFromHost;
-use crate::frameworks::foundation::{ns_array, ns_string, NSInteger, NSUInteger};
+use crate::frameworks::foundation::{ns_array, ns_string, NSInteger, NSRange, NSUInteger};
 use crate::libc::dispatch;
 use crate::mem::{ConstPtr, MutPtr};
 use crate::objc::blocks::{call_block, invoke_fn, _Block_copy, _Block_release};
 use crate::objc::{
     autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
+    ObjC,
 };
 use crate::Environment;
 
@@ -30,6 +31,67 @@ fn enumerate(env: &mut Environment, objects: Vec<id>, reverse: bool, block: id) 
         }
     }
     env.mem.free(stop.cast());
+}
+
+/// Swift has its own strings, arrays, dictionaries and sets, which are
+/// subclasses of the ones in here but only have the most important methods.
+/// This turns them into normal ones, and returns everything else unchanged.
+pub fn host_copy(env: &mut Environment, object: id) -> id {
+    if object == nil || env.objc.get_host_object(object).is_some() {
+        return object;
+    }
+    let class = ObjC::read_isa(object, &env.mem);
+    let mut is_a = |name: &str| {
+        let wanted = env.objc.get_known_class(name, &mut env.mem);
+        env.objc.get_host_object(class).is_some() && env.objc.class_is_subclass_of(class, wanted)
+    };
+    if is_a("NSString") {
+        let length: NSUInteger = msg![env; object length];
+        let buffer: MutPtr<u16> = env.mem.alloc(length * 2 + 2).cast();
+        let range = NSRange {
+            location: 0,
+            length,
+        };
+        () = msg![env; object getCharacters:buffer range:range];
+        let units = (0..length).map(|i| env.mem.read(buffer + i)).collect();
+        env.mem.free(buffer.cast());
+        let string = ns_string::from_u16_vec(env, units);
+        autorelease(env, string)
+    } else if is_a("NSArray") {
+        let items = array_to_vec(env, object);
+        vec_to_array(env, items)
+    } else if is_a("NSDictionary") {
+        let keys = enumerator_to_vec(env, object, "keyEnumerator");
+        let res: id = msg_class![env; NSMutableDictionary dictionary];
+        for key in keys {
+            let value: id = msg![env; object objectForKey:key];
+            () = msg![env; res setObject:value forKey:key];
+        }
+        res
+    } else if is_a("NSSet") {
+        let items = enumerator_to_vec(env, object, "objectEnumerator");
+        let res: id = msg_class![env; NSMutableSet set];
+        for item in items {
+            () = msg![env; res addObject:item];
+        }
+        res
+    } else {
+        object
+    }
+}
+fn enumerator_to_vec(env: &mut Environment, object: id, method: &str) -> Vec<id> {
+    let selector = env
+        .objc
+        .register_host_selector(method.to_string(), &mut env.mem);
+    let enumerator: id = crate::objc::msg_send(env, (object, selector));
+    let mut items = Vec::new();
+    loop {
+        let item: id = msg![env; enumerator nextObject];
+        if item == nil {
+            return items;
+        }
+        items.push(item);
+    }
 }
 
 /// Get the elements of an `NSArray*`. The references are not retained.

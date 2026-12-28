@@ -29,7 +29,7 @@ enum { MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceColor, MTLBlen
 enum { MTLVertexStepFunctionConstant, MTLVertexStepFunctionPerVertex, MTLVertexStepFunctionPerInstance };
 enum { MTLTextureUsageShaderRead = 1, MTLTextureUsageRenderTarget = 4 };
 
-@protocol MTLDevice, MTLCommandQueue, MTLCommandBuffer, MTLRenderCommandEncoder, MTLBlitCommandEncoder, MTLBuffer, MTLTexture, MTLSamplerState, MTLDepthStencilState, MTLRenderPipelineState, MTLLibrary, MTLFunction, MTLDrawable, CAMetalDrawable;
+@protocol MTLComputePipelineState, MTLComputeCommandEncoder, MTLDevice, MTLCommandQueue, MTLCommandBuffer, MTLRenderCommandEncoder, MTLBlitCommandEncoder, MTLBuffer, MTLTexture, MTLSamplerState, MTLDepthStencilState, MTLRenderPipelineState, MTLLibrary, MTLFunction, MTLDrawable, CAMetalDrawable;
 @class CAMetalLayer, MTKView;
 
 // === Descriptors ===
@@ -85,13 +85,13 @@ enum { MTLTextureUsageShaderRead = 1, MTLTextureUsageRenderTarget = 4 };
 // === Objects ===
 @protocol MTLDevice <NSObject>
 @property(readonly) NSString *name;
-- (id<MTLCommandQueue>)newCommandQueue; - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o; - (id<MTLBuffer>)newBufferWithBytes:(const void *)b length:(NSUInteger)l options:(NSUInteger)o; - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d; - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d; - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d; - (id<MTLLibrary>)newDefaultLibrary; - (id<MTLLibrary>)newLibraryWithFile:(NSString *)f error:(NSError **)e; - (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e; - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)e; - (BOOL)supportsFamily:(NSInteger)f;
+- (id<MTLCommandQueue>)newCommandQueue; - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o; - (id<MTLBuffer>)newBufferWithBytes:(const void *)b length:(NSUInteger)l options:(NSUInteger)o; - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d; - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)d; - (id<MTLDepthStencilState>)newDepthStencilStateWithDescriptor:(MTLDepthStencilDescriptor *)d; - (id<MTLLibrary>)newDefaultLibrary; - (id<MTLLibrary>)newLibraryWithFile:(NSString *)f error:(NSError **)e; - (id<MTLLibrary>)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e; - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)e; - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)f error:(NSError **)e; - (BOOL)supportsFamily:(NSInteger)f;
 @end
 @protocol MTLCommandQueue <NSObject>
 @property(copy) NSString *label; - (id<MTLCommandBuffer>)commandBuffer;
 @end
 @protocol MTLCommandBuffer <NSObject>
-@property(copy) NSString *label; - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d; - (id<MTLBlitCommandEncoder>)blitCommandEncoder; - (void)presentDrawable:(id<MTLDrawable>)d; - (void)addCompletedHandler:(void (^)(id<MTLCommandBuffer>))b; - (void)commit; - (void)waitUntilCompleted;
+@property(copy) NSString *label; - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d; - (id<MTLBlitCommandEncoder>)blitCommandEncoder; - (id<MTLComputeCommandEncoder>)computeCommandEncoder; - (void)presentDrawable:(id<MTLDrawable>)d; - (void)addCompletedHandler:(void (^)(id<MTLCommandBuffer>))b; - (void)commit; - (void)waitUntilCompleted;
 @end
 @protocol MTLCommandEncoder <NSObject>
 @property(copy) NSString *label; - (void)endEncoding;
@@ -101,13 +101,20 @@ enum { MTLTextureUsageShaderRead = 1, MTLTextureUsageRenderTarget = 4 };
 - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)i baseInstance:(NSUInteger)b; - (void)drawIndexedPrimitives:(NSUInteger)p indexCount:(NSUInteger)c indexType:(NSUInteger)t indexBuffer:(id<MTLBuffer>)b indexBufferOffset:(NSUInteger)o; - (void)drawIndexedPrimitives:(NSUInteger)p indexCount:(NSUInteger)c indexType:(NSUInteger)t indexBuffer:(id<MTLBuffer>)b indexBufferOffset:(NSUInteger)o instanceCount:(NSUInteger)i;
 @end
 @protocol MTLBlitCommandEncoder <MTLCommandEncoder>
-- (void)generateMipmapsForTexture:(id<MTLTexture>)t; - (void)copyFromTexture:(id<MTLTexture>)t sourceSlice:(NSUInteger)s sourceLevel:(NSUInteger)l sourceOrigin:(MTLOrigin)o sourceSize:(MTLSize)z toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)f destinationBytesPerRow:(NSUInteger)r destinationBytesPerImage:(NSUInteger)i; - (void)fillBuffer:(id<MTLBuffer>)b range:(NSRange)r value:(uint8_t)v;
+- (void)generateMipmapsForTexture:(id<MTLTexture>)t; - (void)copyFromTexture:(id<MTLTexture>)t sourceSlice:(NSUInteger)s sourceLevel:(NSUInteger)l sourceOrigin:(MTLOrigin)o sourceSize:(MTLSize)z toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)f destinationBytesPerRow:(NSUInteger)r destinationBytesPerImage:(NSUInteger)i; - (void)copyFromBuffer:(id<MTLBuffer>)a sourceOffset:(NSUInteger)o toBuffer:(id<MTLBuffer>)b destinationOffset:(NSUInteger)p size:(NSUInteger)s; - (void)fillBuffer:(id<MTLBuffer>)b range:(NSRange)r value:(uint8_t)v;
+@end
+@protocol MTLComputePipelineState <NSObject>
+@property(readonly) NSUInteger maxTotalThreadsPerThreadgroup, threadExecutionWidth;
+@end
+@protocol MTLComputeCommandEncoder <MTLCommandEncoder>
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)p; - (void)setBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i; - (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i; - (void)setSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)l atIndex:(NSUInteger)i;
+- (void)dispatchThreadgroups:(MTLSize)a threadsPerThreadgroup:(MTLSize)b; - (void)dispatchThreads:(MTLSize)a threadsPerThreadgroup:(MTLSize)b; - (void)dispatchThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)i indirectBufferOffset:(NSUInteger)o threadsPerThreadgroup:(MTLSize)b;
 @end
 @protocol MTLBuffer <NSObject>
 @property(readonly) NSUInteger length; - (void *)contents;
 @end
 @protocol MTLTexture <NSObject>
-@property(readonly) NSUInteger width, height, pixelFormat, mipmapLevelCount; - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l withBytes:(const void *)b bytesPerRow:(NSUInteger)p; - (void)getBytes:(void *)b bytesPerRow:(NSUInteger)p fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l;
+@property(readonly) NSUInteger width, height, pixelFormat, mipmapLevelCount; - (id<MTLTexture>)newTextureViewWithPixelFormat:(NSUInteger)f; - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l withBytes:(const void *)b bytesPerRow:(NSUInteger)p; - (void)getBytes:(void *)b bytesPerRow:(NSUInteger)p fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l;
 @end
 @protocol MTLSamplerState <NSObject> @end
 @protocol MTLDepthStencilState <NSObject> @end
@@ -116,7 +123,7 @@ enum { MTLTextureUsageShaderRead = 1, MTLTextureUsageRenderTarget = 4 };
 @property(readonly) NSString *name;
 @end
 @protocol MTLLibrary <NSObject>
-@property(readonly) NSArray *functionNames; - (id<MTLFunction>)newFunctionWithName:(NSString *)n;
+@property(readonly) NSArray *functionNames; - (id<MTLFunction>)newFunctionWithName:(NSString *)n; - (id<MTLFunction>)newFunctionWithName:(NSString *)n constantValues:(id)v error:(NSError **)e;
 @end
 @protocol MTLDrawable <NSObject>
 - (void)present;

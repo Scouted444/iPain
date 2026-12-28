@@ -56,6 +56,10 @@ pub mod command {
     pub const COPY_BUFFER: u32 = 33;
     pub const GENERATE_MIPMAPS: u32 = 34;
     pub const FILL_BUFFER: u32 = 35;
+    pub const BEGIN_COMPUTE: u32 = 36;
+    pub const SHARED_LENGTH: u32 = 37;
+    pub const DISPATCH: u32 = 38;
+    pub const DISPATCH_INDIRECT: u32 = 39;
 }
 
 const MAX_BUFFERS: usize = 31;
@@ -64,6 +68,10 @@ struct Buffer {
     /// Where it is in the app's memory
     address: u32,
     size: u32,
+    /// The app never accesses the memory itself.
+    private: bool,
+    /// A shader has written to it, and that isn't in the app's memory yet.
+    is_newer: bool,
     gl_buffer: GLuint,
     gl_texture: GLuint,
     /// What OpenGL has
@@ -100,10 +108,22 @@ struct Attribute {
     divisor: u32,
 }
 
+#[derive(Default)]
 struct StageInfo {
     /// Index, texture unit and uniform for the offset
     buffers: Vec<(usize, u32, GLint)>,
     textures: Vec<(TextureUse, u32)>,
+}
+
+impl StageInfo {
+    fn constant_samplers(&self) -> impl Iterator<Item = u64> + '_ {
+        self.textures
+            .iter()
+            .filter_map(|(texture, _)| match texture.sampler {
+                SamplerRef::Constant(bits) => Some(bits),
+                _ => None,
+            })
+    }
 }
 
 struct Blending {
@@ -120,6 +140,26 @@ struct Pipeline {
     base_instance: GLint,
     blending: Vec<Blending>,
     alpha_to_coverage: bool,
+}
+
+struct ComputePipeline {
+    shader: translate::Translated,
+    /// Metal only says how big a group is when a shader is used, but OpenGL
+    /// needs to know it for compiling.
+    programs: HashMap<ComputeVariant, Option<ComputeProgram>>,
+}
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ComputeVariant {
+    group: [u32; 3],
+    /// Sizes of shared memory in words
+    shared: Vec<(u32, u32)>,
+    /// Some threads of the last groups don't exist.
+    is_partial: bool,
+}
+struct ComputeProgram {
+    program: GLuint,
+    grid: GLint,
+    info: StageInfo,
 }
 
 #[derive(Clone, Copy)]
@@ -150,23 +190,28 @@ enum Object {
     Sampler(GLuint),
     Library(Library),
     Pipeline(Pipeline),
+    ComputePipeline(ComputePipeline),
     DepthStencil(DepthStencil),
 }
 
 #[derive(Clone, Copy, Default)]
 struct BufferBinding {
+    /// 0 if it's temporary
+    id: u32,
     gl_buffer: GLuint,
     gl_texture: GLuint,
     offset: u32,
 }
 
-/// The settings of a render command encoder
+/// The settings of a render or compute command encoder
 #[derive(Default)]
 struct RenderState {
     pipeline: u32,
-    buffers: [[BufferBinding; MAX_BUFFERS]; 2],
-    textures: [HashMap<u32, u32>; 2],
-    samplers: [HashMap<u32, u32>; 2],
+    buffers: [[BufferBinding; MAX_BUFFERS]; 3],
+    textures: [HashMap<u32, u32>; 3],
+    samplers: [HashMap<u32, u32>; 3],
+    /// Bytes of shared memory for compute shaders
+    shared: HashMap<u32, u32>,
     depth_stencil: u32,
     stencil_reference: [u32; 2],
     /// Framebuffer and size of what to resolve in the end
@@ -191,6 +236,10 @@ pub struct Renderer {
     fetch_sampler: GLuint,
     max_anisotropy: f32,
     cube_map_arrays: bool,
+    /// Whether there's at least OpenGL 4.3
+    is_43: bool,
+    /// Buffers with `is_newer`
+    newer_buffers: Vec<u32>,
 }
 
 fn blend_factor(factor: u32) -> GLenum {
@@ -252,7 +301,7 @@ fn primitive(primitive: u32) -> GLenum {
     }
 }
 fn stage_index(stage: u32) -> usize {
-    (stage != 0) as usize
+    stage.min(2) as usize
 }
 
 /// What the support library passes for a sampler. The numbers are those that
@@ -355,6 +404,9 @@ impl Renderer {
                 _ => (),
             }
         }
+        let (mut major, mut minor) = (0, 0);
+        gl::GetIntegerv(gl::MAJOR_VERSION, &mut major);
+        gl::GetIntegerv(gl::MINOR_VERSION, &mut minor);
         let version = std::ffi::CStr::from_ptr(gl::GetString(gl::VERSION).cast());
         let renderer = std::ffi::CStr::from_ptr(gl::GetString(gl::RENDERER).cast());
         log!(
@@ -375,6 +427,8 @@ impl Renderer {
             fetch_sampler: 0,
             max_anisotropy,
             cube_map_arrays,
+            is_43: (major, minor) >= (4, 3),
+            newer_buffers: Vec::new(),
         };
         res.fetch_sampler = res.make_sampler(&SamplerSettings {
             min_filter: 0,
@@ -406,6 +460,11 @@ impl Renderer {
             Some(Object::Texture(texture)) => gl::DeleteTextures(1, &texture.gl_texture),
             Some(Object::Sampler(sampler)) => gl::DeleteSamplers(1, &sampler),
             Some(Object::Pipeline(pipeline)) => gl::DeleteProgram(pipeline.program),
+            Some(Object::ComputePipeline(pipeline)) => {
+                for program in pipeline.programs.values().flatten() {
+                    gl::DeleteProgram(program.program);
+                }
+            }
             Some(Object::Library(_) | Object::DepthStencil(_)) | None => (),
         }
     }
@@ -431,11 +490,13 @@ impl Renderer {
         (buffer, texture)
     }
 
-    pub unsafe fn new_buffer(&mut self, address: u32, size: u32) -> u32 {
+    pub unsafe fn new_buffer(&mut self, address: u32, size: u32, private: bool) -> u32 {
         let (gl_buffer, gl_texture) = Self::make_gl_buffer();
         self.add(Object::Buffer(Buffer {
             address,
             size,
+            private,
+            is_newer: false,
             gl_buffer,
             gl_texture,
             uploaded: Vec::new(),
@@ -448,7 +509,7 @@ impl Renderer {
         let Some(Object::Buffer(buffer)) = self.objects.get_mut(&id) else {
             return None;
         };
-        if buffer.checked == self.commit {
+        if buffer.checked == self.commit || buffer.is_newer {
             return Some(buffer);
         }
         buffer.checked = self.commit;
@@ -493,7 +554,35 @@ impl Renderer {
         }
         Some(buffer)
     }
-    fn buffer_address(&self, id: u32, offset: u32, size: u32) -> Option<u32> {
+    /// Get what shaders have written to a buffer, if there's anything.
+    unsafe fn update_memory(&mut self, mem: &mut Mem, id: u32) {
+        let Some(Object::Buffer(buffer)) = self.objects.get_mut(&id) else {
+            return;
+        };
+        if !std::mem::take(&mut buffer.is_newer) {
+            return;
+        }
+        gl::BindBuffer(gl::COPY_READ_BUFFER, buffer.gl_buffer);
+        gl::GetBufferSubData(
+            gl::COPY_READ_BUFFER,
+            0,
+            buffer.uploaded.len() as GLsizeiptr,
+            buffer.uploaded.as_mut_ptr().cast(),
+        );
+        mem.bytes_at_mut(Ptr::from_bits(buffer.address), buffer.size)
+            .copy_from_slice(&buffer.uploaded[..buffer.size as usize]);
+        buffer.checked = self.commit;
+    }
+    /// Get where something in a buffer is in the app's memory, for commands
+    /// that access it there.
+    unsafe fn buffer_address(
+        &mut self,
+        mem: &mut Mem,
+        id: u32,
+        offset: u32,
+        size: u32,
+    ) -> Option<u32> {
+        self.update_memory(mem, id);
         match self.objects.get(&id) {
             Some(Object::Buffer(buffer)) if u64::from(offset) + u64::from(size) <= u64::from(buffer.size) => {
                 Some(buffer.address + offset)
@@ -581,6 +670,19 @@ impl Renderer {
             );
             return self.add(Object::Texture(texture));
         }
+        if self.is_43 {
+            // This is needed for views.
+            let (levels, width, height) =
+                (texture.levels as GLint, width as GLsizei, height as GLsizei);
+            if matches!(target, gl::TEXTURE_2D | gl::TEXTURE_CUBE_MAP) {
+                gl::TexStorage2D(target, levels, format.internal, width, height);
+            } else {
+                let depth = depth as GLsizei;
+                gl::TexStorage3D(target, levels, format.internal, width, height, depth);
+            }
+            Self::set_texture_defaults(&texture);
+            return self.add(Object::Texture(texture));
+        }
         for level in 0..texture.levels {
             let (width, height) = texture.size(level);
             let faces = match target {
@@ -626,15 +728,77 @@ impl Renderer {
                 );
             }
         }
+        Self::set_texture_defaults(&texture);
+        self.add(Object::Texture(texture))
+    }
+    unsafe fn set_texture_defaults(texture: &Texture) {
         gl::TexParameteri(
-            target,
+            texture.target,
             gl::TEXTURE_MAX_LEVEL,
             texture.levels as GLint - 1,
         );
-        if format.alpha_only {
+        if texture.format.alpha_only {
             let swizzle = [gl::ZERO, gl::ZERO, gl::ZERO, gl::RED].map(|item| item as GLint);
-            gl::TexParameteriv(target, gl::TEXTURE_SWIZZLE_RGBA, swizzle.as_ptr());
+            gl::TexParameteriv(texture.target, gl::TEXTURE_SWIZZLE_RGBA, swizzle.as_ptr());
         }
+    }
+
+    /// Create a texture that shares its content with another one. Returns 0 if
+    /// that isn't possible.
+    pub unsafe fn new_texture_view(
+        &mut self,
+        id: u32,
+        kind: u32,
+        format_id: u32,
+        (level, levels): (u32, u32),
+        (layer, layers): (u32, u32),
+    ) -> u32 {
+        let (Some(Object::Texture(original)), Some(format)) =
+            (self.objects.get(&id), pixel_format(format_id))
+        else {
+            return 0;
+        };
+        let target = match kind {
+            0 | 2 => gl::TEXTURE_2D,
+            1 | 3 => gl::TEXTURE_2D_ARRAY,
+            4 => gl::TEXTURE_2D_MULTISAMPLE,
+            5 => gl::TEXTURE_CUBE_MAP,
+            6 => gl::TEXTURE_CUBE_MAP_ARRAY_ARB,
+            7 => gl::TEXTURE_3D,
+            _ => return 0,
+        };
+        if !self.is_43 || original.target == gl::TEXTURE_2D_MULTISAMPLE {
+            return 0;
+        }
+        let (width, height) = original.size(level);
+        while gl::GetError() != gl::NO_ERROR {}
+        let mut gl_texture = 0;
+        gl::GenTextures(1, &mut gl_texture);
+        gl::TextureView(
+            gl_texture,
+            target,
+            original.gl_texture,
+            format.internal,
+            level,
+            levels,
+            layer,
+            layers,
+        );
+        if gl::GetError() != gl::NO_ERROR {
+            gl::DeleteTextures(1, &gl_texture);
+            return 0;
+        }
+        let texture = Texture {
+            gl_texture,
+            target,
+            format,
+            width,
+            height,
+            levels,
+        };
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(target, gl_texture);
+        Self::set_texture_defaults(&texture);
         self.add(Object::Texture(texture))
     }
 
@@ -1061,10 +1225,7 @@ impl Renderer {
         let mut unit = 0;
         let mut stages = Vec::new();
         for (prefix, translated) in [("vs_", Some(&vertex)), ("fs_", fragment.as_ref())] {
-            let mut info = StageInfo {
-                buffers: Vec::new(),
-                textures: Vec::new(),
-            };
+            let mut info = StageInfo::default();
             for &index in translated.iter().flat_map(|shader| &shader.buffers) {
                 gl::Uniform1i(location(format!("{prefix}buf_{index}")), unit as GLint);
                 let offset = location(format!("{prefix}off_{index}"));
@@ -1133,6 +1294,177 @@ impl Renderer {
         })))
     }
 
+    // === Compute shaders ===
+
+    pub fn new_compute_pipeline(&mut self, function: (u32, usize)) -> Result<u32, String> {
+        if !self.is_43 {
+            return Err(
+                "this needs OpenGL 4.3, but this computer's graphics driver only has an older \
+                 version"
+                    .to_string(),
+            );
+        }
+        let shader = self.translate(function, &BTreeMap::new())?;
+        Ok(self.add(Object::ComputePipeline(ComputePipeline {
+            shader,
+            programs: HashMap::new(),
+        })))
+    }
+
+    unsafe fn compile_compute(
+        shader: &translate::Translated,
+        variant: &ComputeVariant,
+    ) -> Result<ComputeProgram, String> {
+        let [x, y, z] = variant.group;
+        let mut source = shader.source.replace(
+            "LOCAL_SIZE",
+            &format!("local_size_x = {x}, local_size_y = {y}, local_size_z = {z}"),
+        );
+        for (index, words) in &variant.shared {
+            source = source.replace(&format!("SHARED_SIZE_{index}]"), &format!("{words}]"));
+        }
+        if variant.is_partial {
+            source = source.replace(
+                "void main() {\n",
+                "void main() {\nif (any(greaterThanEqual(gl_GlobalInvocationID, cs_grid))) return;\n",
+            );
+        }
+        let compiled = Self::compile(gl::COMPUTE_SHADER, &source)?;
+        let program = gl::CreateProgram();
+        gl::AttachShader(program, compiled);
+        gl::LinkProgram(program);
+        gl::DeleteShader(compiled);
+        let mut status = 0;
+        gl::GetProgramiv(program, gl::LINK_STATUS, &mut status);
+        if status == 0 {
+            gl::DeleteProgram(program);
+            return Err("the translated compute shader can't be linked".to_string());
+        }
+        gl::UseProgram(program);
+        let location = |name: String| {
+            let name = CString::new(name).unwrap();
+            gl::GetUniformLocation(program, name.as_ptr())
+        };
+        let mut info = StageInfo::default();
+        for (binding, &index) in shader.buffers.iter().enumerate() {
+            let offset = location(format!("cs_off_{index}"));
+            info.buffers.push((index as usize, binding as u32, offset));
+        }
+        for (i, texture) in shader.textures.iter().enumerate() {
+            gl::Uniform1i(location(format!("cs_tex_{i}")), i as GLint);
+            info.textures.push((texture.clone(), i as u32));
+        }
+        Ok(ComputeProgram {
+            program,
+            grid: location("cs_grid".to_string()),
+            info,
+        })
+    }
+
+    /// `size` is the number of groups, or of threads if `is_threads`.
+    unsafe fn dispatch(
+        &mut self,
+        state: &RenderState,
+        size: [u32; 3],
+        group: [u32; 3],
+        is_threads: bool,
+    ) {
+        if size.contains(&0) || group.contains(&0) {
+            return;
+        }
+        let commit = self.commit;
+        let Some(Object::ComputePipeline(pipeline)) = self.objects.get_mut(&state.pipeline) else {
+            log!("Warning: Metal dispatch without a pipeline");
+            return;
+        };
+        let (groups, threads) = if is_threads {
+            (std::array::from_fn(|i| size[i].div_ceil(group[i])), size)
+        } else {
+            (size, std::array::from_fn(|i| size[i] * group[i]))
+        };
+        let variant = ComputeVariant {
+            group,
+            shared: pipeline
+                .shader
+                .shared
+                .iter()
+                .map(|index| {
+                    let bytes = state.shared.get(index).copied().unwrap_or(0);
+                    (*index, bytes.div_ceil(4).max(1))
+                })
+                .collect(),
+            is_partial: (0..3).any(|i| threads[i] % group[i] != 0),
+        };
+        if !pipeline.programs.contains_key(&variant) {
+            let program = Self::compile_compute(&pipeline.shader, &variant);
+            let program = program
+                .inspect_err(|e| report_missing(format!("Metal compute shader: {e}")))
+                .ok();
+            pipeline.programs.insert(variant.clone(), program);
+        }
+        let Some(program) = &pipeline.programs[&variant] else {
+            return;
+        };
+        let samplers = program.info.constant_samplers().collect();
+        let written = pipeline.shader.written_buffers.clone();
+        self.make_constant_samplers(samplers);
+        let Some(Object::ComputePipeline(pipeline)) = self.objects.get(&state.pipeline) else {
+            return;
+        };
+        let Some(program) = &pipeline.programs[&variant] else {
+            return;
+        };
+
+        gl::UseProgram(program.program);
+        gl::Uniform3ui(program.grid, threads[0], threads[1], threads[2]);
+        for &(index, binding, offset) in &program.info.buffers {
+            let buffer = state.buffers[2].get(index).copied().unwrap_or_default();
+            gl::BindBufferBase(gl::SHADER_STORAGE_BUFFER, binding, buffer.gl_buffer);
+            gl::Uniform1i(offset, buffer.offset as GLint);
+        }
+        self.bind_textures(state, 2, &program.info.textures);
+        for (i, image) in pipeline.shader.images.iter().enumerate() {
+            let id = state.textures[2].get(&image.texture).unwrap_or(&0);
+            if let Some(Object::Texture(texture)) = self.objects.get(id) {
+                gl::BindImageTexture(
+                    i as GLuint,
+                    texture.gl_texture,
+                    0,
+                    gl::TRUE,
+                    0,
+                    gl::WRITE_ONLY,
+                    match texture.format.internal {
+                        gl::SRGB8_ALPHA8 => gl::RGBA8,
+                        internal => internal,
+                    },
+                );
+            }
+        }
+        gl::DispatchCompute(groups[0], groups[1], groups[2]);
+        gl::MemoryBarrier(gl::ALL_BARRIER_BITS);
+
+        for index in written {
+            let id = state.buffers[2]
+                .get(index as usize)
+                .map_or(0, |buffer| buffer.id);
+            if let Some(Object::Buffer(buffer)) = self.objects.get_mut(&id) {
+                buffer.checked = commit;
+                if !std::mem::replace(&mut buffer.is_newer, true) {
+                    self.newer_buffers.push(id);
+                }
+            }
+        }
+    }
+
+    unsafe fn make_constant_samplers(&mut self, samplers: Vec<u64>) {
+        for bits in samplers {
+            if !self.constant_samplers.contains_key(&bits) {
+                let sampler = self.make_sampler(&SamplerSettings::from_constant(bits));
+                self.constant_samplers.insert(bits, sampler);
+            }
+        }
+    }
+
     pub fn new_depth_stencil(&mut self, settings: &[u32]) -> u32 {
         let mut args = Args(settings, 0);
         let (compare, write) = (args.next(), args.next() != 0);
@@ -1172,6 +1504,12 @@ impl Renderer {
             };
             self.command(mem, &mut state, word & 0xff, args);
         }
+        for id in std::mem::take(&mut self.newer_buffers) {
+            match self.objects.get(&id) {
+                Some(Object::Buffer(buffer)) if !buffer.private => self.update_memory(mem, id),
+                _ => (),
+            }
+        }
         // Otherwise things could be delayed until the next frame.
         gl::Flush();
         let error = gl::GetError();
@@ -1185,12 +1523,14 @@ impl Renderer {
         let mut args = Args(all, 0);
         match command {
             command::BEGIN_RENDER => *state = self.begin_render(args),
+            command::BEGIN_COMPUTE => *state = RenderState::default(),
             command::END_RENDER => self.end_render(state),
             command::PIPELINE => state.pipeline = args.next(),
             command::BUFFER => {
                 let [stage, index, id, offset] = args.many();
                 let binding = match self.sync_buffer(mem, id) {
                     Some(buffer) => BufferBinding {
+                        id,
                         gl_buffer: buffer.gl_buffer,
                         gl_texture: buffer.gl_texture,
                         offset,
@@ -1206,6 +1546,7 @@ impl Renderer {
                 let (gl_buffer, gl_texture) = self.temporary_buffer(&all[2..]);
                 if let Some(slot) = state.buffers[stage_index(stage)].get_mut(index as usize) {
                     *slot = BufferBinding {
+                        id: 0,
                         gl_buffer,
                         gl_texture,
                         offset: 0,
@@ -1298,7 +1639,7 @@ impl Renderer {
             }
             command::DRAW_INDIRECT => {
                 let [kind, buffer, offset] = args.many();
-                let Some(address) = self.buffer_address(buffer, offset, 16) else {
+                let Some(address) = self.buffer_address(mem, buffer, offset, 16) else {
                     return;
                 };
                 let [count, instances, start, base] = std::array::from_fn(|i| {
@@ -1309,7 +1650,7 @@ impl Renderer {
             }
             command::DRAW_INDEXED_INDIRECT => {
                 let [kind, index_type, index_buffer, index_offset, buffer, offset] = args.many();
-                let Some(address) = self.buffer_address(buffer, offset, 20) else {
+                let Some(address) = self.buffer_address(mem, buffer, offset, 20) else {
                     return;
                 };
                 let [count, instances, start, base_vertex, base_instance] =
@@ -1329,7 +1670,7 @@ impl Renderer {
                 let [buffer, offset, bytes_per_row, bytes_per_image, texture, layer, level] =
                     args.many();
                 let (position, size) = (args.many(), args.many());
-                if let Some(address) = self.buffer_address(buffer, offset, 0) {
+                if let Some(address) = self.buffer_address(mem, buffer, offset, 0) {
                     self.upload(
                         mem,
                         texture,
@@ -1349,7 +1690,7 @@ impl Renderer {
                 let [buffer, offset, bytes_per_row, bytes_per_image] = args.many();
                 for i in 0..depth {
                     if let Some(address) =
-                        self.buffer_address(buffer, offset + i * bytes_per_image, 0)
+                        self.buffer_address(mem, buffer, offset + i * bytes_per_image, 0)
                     {
                         let rect = [x, y, width, height];
                         self.download(
@@ -1381,8 +1722,8 @@ impl Renderer {
             command::COPY_BUFFER => {
                 let [from, from_offset, to, to_offset, size] = args.many();
                 if let (Some(from), Some(to_address)) = (
-                    self.buffer_address(from, from_offset, size),
-                    self.buffer_address(to, to_offset, size),
+                    self.buffer_address(mem, from, from_offset, size),
+                    self.buffer_address(mem, to, to_offset, size),
                 ) {
                     mem.memmove(
                         Ptr::<std::ffi::c_void, true>::from_bits(to_address),
@@ -1401,10 +1742,28 @@ impl Renderer {
             }
             command::FILL_BUFFER => {
                 let [buffer, offset, size, value] = args.many();
-                if let Some(address) = self.buffer_address(buffer, offset, size) {
+                if let Some(address) = self.buffer_address(mem, buffer, offset, size) {
                     mem.bytes_at_mut(Ptr::from_bits(address), size)
                         .fill(value as u8);
                     self.buffer_changed(buffer);
+                }
+            }
+            command::SHARED_LENGTH => {
+                let [index, length] = args.many();
+                state.shared.insert(index, length);
+            }
+            command::DISPATCH => {
+                let (size, group, is_threads) = (args.many(), args.many(), args.next() != 0);
+                self.dispatch(state, size, group, is_threads);
+            }
+            command::DISPATCH_INDIRECT => {
+                let [buffer, offset] = args.many();
+                let group = args.many();
+                if let Some(address) = self.buffer_address(mem, buffer, offset, 12) {
+                    let groups = std::array::from_fn(|i| {
+                        mem.read(Ptr::<u32, false>::from_bits(address + i as u32 * 4))
+                    });
+                    self.dispatch(state, groups, group, false);
                 }
             }
             _ => {
@@ -1609,7 +1968,7 @@ impl Renderer {
 
     unsafe fn draw_indexed(
         &mut self,
-        mem: &Mem,
+        mem: &mut Mem,
         state: &mut RenderState,
         (kind, count): (u32, u32),
         (index_type, buffer, offset): (u32, u32, u32),
@@ -1646,22 +2005,10 @@ impl Renderer {
 
     /// Set up everything that's needed for drawing. Returns whether it worked.
     unsafe fn prepare_draw(&mut self, state: &RenderState, base_instance: u32) -> bool {
-        // Samplers have to be created first, because that needs all of self.
-        let mut missing = Vec::new();
         if let Some(Object::Pipeline(pipeline)) = self.objects.get(&state.pipeline) {
-            for (texture, _) in pipeline.stages.iter().flat_map(|stage| &stage.textures) {
-                if let SamplerRef::Constant(bits) = texture.sampler {
-                    if !self.constant_samplers.contains_key(&bits) {
-                        missing.push(bits);
-                    }
-                }
-            }
+            let samplers = pipeline.stages.iter().flat_map(StageInfo::constant_samplers);
+            self.make_constant_samplers(samplers.collect());
         }
-        for bits in missing {
-            let sampler = self.make_sampler(&SamplerSettings::from_constant(bits));
-            self.constant_samplers.insert(bits, sampler);
-        }
-
         let Some(Object::Pipeline(pipeline)) = self.objects.get(&state.pipeline) else {
             log!("Warning: Metal draw call without a pipeline");
             return false;
@@ -1680,8 +2027,14 @@ impl Renderer {
                 gl::Disablei(gl::BLEND, i);
             }
         }
-        // Having different ones would need OpenGL 4.
-        if let Some(blending) = pipeline.blending.iter().find(|blending| blending.enabled) {
+        if self.is_43 {
+            for (i, blending) in pipeline.blending.iter().enumerate() {
+                let (i, [src_rgb, dst_rgb, src_alpha, dst_alpha]) = (i as GLuint, blending.factors);
+                gl::BlendFuncSeparatei(i, src_rgb, dst_rgb, src_alpha, dst_alpha);
+                gl::BlendEquationSeparatei(i, blending.equations[0], blending.equations[1]);
+            }
+        } else if let Some(blending) = pipeline.blending.iter().find(|blending| blending.enabled) {
+            // Having different ones isn't possible.
             let [src_rgb, dst_rgb, src_alpha, dst_alpha] = blending.factors;
             gl::BlendFuncSeparate(src_rgb, dst_rgb, src_alpha, dst_alpha);
             gl::BlendEquationSeparate(blending.equations[0], blending.equations[1]);
@@ -1782,43 +2135,47 @@ impl Renderer {
                 gl::BindSampler(unit, 0);
                 gl::Uniform1i(offset, binding.offset as GLint);
             }
-            for (texture_use, unit) in &stage.textures {
-                gl::ActiveTexture(gl::TEXTURE0 + unit);
-                let id = state.textures[i].get(&texture_use.texture).unwrap_or(&0);
-                let texture = match self.objects.get(id) {
-                    Some(Object::Texture(texture)) => Some(texture),
-                    _ => None,
-                };
-                let expected = match texture_use.dimension {
-                    Dimension::D1 | Dimension::D2 => gl::TEXTURE_2D,
-                    Dimension::D2Array => gl::TEXTURE_2D_ARRAY,
-                    Dimension::D3 => gl::TEXTURE_3D,
-                    Dimension::Cube => gl::TEXTURE_CUBE_MAP,
-                    Dimension::CubeArray => gl::TEXTURE_CUBE_MAP_ARRAY_ARB,
-                    Dimension::D2Multisample => gl::TEXTURE_2D_MULTISAMPLE,
-                    Dimension::Buffer => gl::TEXTURE_BUFFER,
-                };
-                gl::BindTexture(
-                    expected,
-                    texture
-                        .filter(|texture| texture.target == expected)
-                        .map_or(0, |texture| texture.gl_texture),
-                );
-                let sampler = match texture_use.sampler {
-                    SamplerRef::None => self.fetch_sampler,
-                    SamplerRef::Constant(bits) => self.constant_samplers[&bits],
-                    SamplerRef::Index(index) => {
-                        let id = state.samplers[i].get(&index).unwrap_or(&0);
-                        match self.objects.get(id) {
-                            Some(&Object::Sampler(sampler)) => sampler,
-                            _ => self.fetch_sampler,
-                        }
-                    }
-                };
-                gl::BindSampler(*unit, sampler);
-            }
+            self.bind_textures(state, i, &stage.textures);
         }
         true
+    }
+
+    unsafe fn bind_textures(&self, state: &RenderState, i: usize, textures: &[(TextureUse, u32)]) {
+        for (texture_use, unit) in textures {
+            gl::ActiveTexture(gl::TEXTURE0 + unit);
+            let id = state.textures[i].get(&texture_use.texture).unwrap_or(&0);
+            let texture = match self.objects.get(id) {
+                Some(Object::Texture(texture)) => Some(texture),
+                _ => None,
+            };
+            let expected = match texture_use.dimension {
+                Dimension::D1 | Dimension::D2 => gl::TEXTURE_2D,
+                Dimension::D2Array => gl::TEXTURE_2D_ARRAY,
+                Dimension::D3 => gl::TEXTURE_3D,
+                Dimension::Cube => gl::TEXTURE_CUBE_MAP,
+                Dimension::CubeArray => gl::TEXTURE_CUBE_MAP_ARRAY_ARB,
+                Dimension::D2Multisample => gl::TEXTURE_2D_MULTISAMPLE,
+                Dimension::Buffer => gl::TEXTURE_BUFFER,
+            };
+            gl::BindTexture(
+                expected,
+                texture
+                    .filter(|texture| texture.target == expected)
+                    .map_or(0, |texture| texture.gl_texture),
+            );
+            let sampler = match texture_use.sampler {
+                SamplerRef::None => self.fetch_sampler,
+                SamplerRef::Constant(bits) => self.constant_samplers[&bits],
+                SamplerRef::Index(index) => {
+                    let id = state.samplers[i].get(&index).unwrap_or(&0);
+                    match self.objects.get(id) {
+                        Some(&Object::Sampler(sampler)) => sampler,
+                        _ => self.fetch_sampler,
+                    }
+                }
+            };
+            gl::BindSampler(*unit, sampler);
+        }
     }
 }
 

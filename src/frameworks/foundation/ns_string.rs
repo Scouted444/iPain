@@ -569,7 +569,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (NSUInteger)hash {
     // TODO: avoid copying
-    super::hash_helper(&to_rust_string(env, this))
+    super::hash_helper(&&*to_rust_string(env, this))
 }
 - (bool)isEqual:(id)other {
     if this == other {
@@ -649,6 +649,8 @@ pub const CLASSES: ClassExports = objc_classes! {
     }
 
     assert_ne!(other, nil);
+    let this = crate::modern::foundation::host_copy(env, this);
+    let other = crate::modern::foundation::host_copy(env, other);
 
     // TODO: support foreign subclasses (perhaps via a helper function that
     // copies the string first)
@@ -753,8 +755,8 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (id)componentsSeparatedByString:(id)separator { // NSString*
-    // TODO: support foreign subclasses (perhaps via a helper function that
-    // copies the string first)
+    let this = crate::modern::foundation::host_copy(env, this);
+    let separator = crate::modern::foundation::host_copy(env, separator);
     let mut main_iter = env.objc.borrow::<StringHostObject>(this)
         .iter_code_units();
     let sep_iter = env.objc.borrow::<StringHostObject>(separator)
@@ -801,6 +803,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())getCharacters:(MutPtr<unichar>)buffer {
+    let this = crate::modern::foundation::host_copy(env, this);
     let host_object = env.objc.borrow_mut::<StringHostObject>(this);
 
     // this conversion maybe not most optimal heuristic
@@ -1814,7 +1817,7 @@ pub fn to_rust_string(env: &mut Environment, string: id) -> Cow<'static, str> {
     if string == nil {
         return Cow::Borrowed("");
     }
-    // TODO: handle foreign subclasses of NSString
+    let string = crate::modern::foundation::host_copy(env, string);
     env.objc
         .borrow_mut::<StringHostObject>(string)
         .to_utf8()
@@ -1828,7 +1831,7 @@ pub fn for_each_code_unit<F>(env: &mut Environment, string: id, mut f: F)
 where
     F: FnMut(NSUInteger, u16),
 {
-    // TODO: handle foreign subclasses of NSString
+    let string = crate::modern::foundation::host_copy(env, string);
     let mut idx: NSUInteger = 0;
     env.objc
         .borrow::<StringHostObject>(string)
@@ -2096,8 +2099,9 @@ fn string_by_replacing_occurrences_inner(
     replacement: id, // NSString *
     options: NSStringCompareOptions,
 ) -> id {
-    // TODO: support foreign subclasses (perhaps via a helper function that
-    // copies the string first)
+    let source = crate::modern::foundation::host_copy(env, source);
+    let target = crate::modern::foundation::host_copy(env, target);
+    let replacement = crate::modern::foundation::host_copy(env, replacement);
     let mut main_iter = env
         .objc
         .borrow::<StringHostObject>(source)

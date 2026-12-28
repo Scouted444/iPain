@@ -298,6 +298,24 @@ pub(super) fn cancel_perform_requests(
         .selector_objects = new_selector_objects;
 }
 
+/// Cancels every selector that was requested by [add_perform_request] for the
+/// target.
+pub(super) fn cancel_all_perform_requests(env: &mut Environment, run_loop: id, target: id) {
+    let host_object = env.objc.borrow_mut::<NSRunLoopHostObject>(run_loop);
+    let (cancelled, kept): (VecDeque<_>, VecDeque<_>) =
+        std::mem::take(&mut host_object.selector_objects)
+            .into_iter()
+            .partition(|source| source.target == target);
+    host_object.selector_objects = kept;
+    for source in cancelled {
+        release(env, source.target);
+        release(env, source.argument);
+        if !source.semaphore.is_null() {
+            sem_post(env, source.semaphore);
+        }
+    }
+}
+
 /// Run the run loop for just a single iteration. This is a special mode just
 /// for the app picker, since we don't have `runMode:beforeDate:` yet.
 /// (TODO: implement those to replace this.)

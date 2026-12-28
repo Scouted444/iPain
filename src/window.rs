@@ -189,6 +189,7 @@ pub enum GLVersion {
     GL21Compat,
     /// OpenGL 3.3 core profile. Used by iPain for Metal.
     GL33Core,
+    GL43Core,
 }
 
 pub struct GLContext(sdl2::video::GLContext);
@@ -1204,6 +1205,10 @@ impl Window {
                 attr.set_context_version(3, 3);
                 attr.set_context_profile(sdl2::video::GLProfile::Core);
             }
+            GLVersion::GL43Core => {
+                attr.set_context_version(4, 3);
+                attr.set_context_profile(sdl2::video::GLProfile::Core);
+            }
         }
 
         let gl_ctx = self.window.gl_create_context()?;
@@ -1402,6 +1407,13 @@ impl Window {
         self.device_orientation
     }
 
+    /// Since iOS 8, the coordinates of the screen follow the orientation of the
+    /// interface. Before that, the origin was always at the same physical
+    /// corner, and everything on the screen had to be rotated.
+    fn apps_see_rotation() -> bool {
+        crate::abi64::is_64bit()
+    }
+
     /// Get the size in pixels of the window without rotation or scaling.
     ///
     /// The aspect ratio, scale and orientation reflect the guest app's view of
@@ -1409,7 +1421,11 @@ impl Window {
     pub fn size_unrotated_unscaled(&self) -> (u32, u32) {
         size_for_orientation(
             self.device_family,
-            DeviceOrientation::Portrait,
+            if Self::apps_see_rotation() {
+                self.device_orientation
+            } else {
+                DeviceOrientation::Portrait
+            },
             NonZeroU32::new(1).unwrap(),
         )
     }
@@ -1456,6 +1472,9 @@ impl Window {
     /// rotating texture co-ordinates to display the image in the window; when
     /// rotating input co-ordinates, invert the matrix.
     pub fn rotation_matrix(&self) -> Matrix<2> {
+        if Self::apps_see_rotation() {
+            return Matrix::identity();
+        }
         match self.device_orientation {
             DeviceOrientation::Portrait => Matrix::identity(),
             DeviceOrientation::PortraitUpsideDown => Matrix::z_rotation(PI),

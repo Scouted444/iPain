@@ -2166,11 +2166,11 @@ impl<'a> Output<'a> {
             let direction = if self.stage == Stage::Vertex { "out" } else { "in" };
             writeln!(head, "{}{direction} {} {name};", varying.qualifier, varying.glsl_type).unwrap();
         }
-        for index in &self.result.buffers {
+        for (binding, index) in self.result.buffers.iter().enumerate() {
             if is_compute {
                 writeln!(
                     head,
-                    "layout(std430, binding = {index}) buffer {prefix}block_{index} {{ uint {prefix}buf_{index}[]; }};"
+                    "layout(std430, binding = {binding}) buffer {prefix}block_{index} {{ uint {prefix}buf_{index}[]; }};"
                 )
                 .unwrap();
             } else {

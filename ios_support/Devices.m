@@ -18,6 +18,15 @@ extern NSString *const NSLocalizedDescriptionKey;
 @end
 
 // === Device ===
+@implementation NSProcessInfo (IPMore)
+- (NSInteger)thermalState { return 0; } - (BOOL)isLowPowerModeEnabled { return NO; } - (BOOL)isiOSAppOnMac { return NO; } - (BOOL)isMacCatalystApp { return NO; }
+@end
+@implementation CADisplayLink (IPMore)
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)r { if ([self respondsToSelector:@selector(setPreferredFramesPerSecond:)]) [self setPreferredFramesPerSecond:(NSInteger)(r.preferred ?: r.maximum)]; } - (CAFrameRateRange)preferredFrameRateRange { return (CAFrameRateRange){30, 60, 60}; }
+@end
+@implementation UIResponder (IPMore)
+- (void)setInputAccessoryView:(UIView *)v { objc_setAssociatedObject(self, @selector(inputAccessoryView), v, 1); } - (UIView *)inputAccessoryView { return objc_getAssociatedObject(self, @selector(inputAccessoryView)); } - (void)setInputView:(UIView *)v { objc_setAssociatedObject(self, @selector(inputView), v, 1); } - (UIView *)inputView { return objc_getAssociatedObject(self, @selector(inputView)); } - (void)reloadInputViews {}
+@end
 @implementation UIDevice (IPMore)
 - (NSUUID *)identifierForVendor { NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; NSString *s = [d objectForKey:@"_iPainVendorIdentifier"]; if (!s) { s = [NSUUID UUID].UUIDString; [d setObject:s forKey:@"_iPainVendorIdentifier"]; } return [[NSUUID alloc] initWithUUIDString:s]; }
 - (BOOL)isProximityMonitoringEnabled { return NO; } - (void)setProximityMonitoringEnabled:(BOOL)e {} - (BOOL)proximityState { return NO; }

@@ -54,7 +54,8 @@ pub struct Translated {
     /// the source, that's `SHARED_SIZE_N` for index N.
     pub shared: BTreeSet<u32>,
     /// Compute shaders only: textures that get written to. For each of those,
-    /// there's an image unit with the same number.
+    /// there's an image unit with the same number. Buffers are numbered in the
+    /// same way.
     pub images: Vec<TextureUse>,
 }
 

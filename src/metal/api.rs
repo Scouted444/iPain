@@ -47,7 +47,11 @@ fn with_renderer<T: Default>(
     let res = env.on_parent_stack_in_coroutine(move |window, _| {
         let (state, mem, function) = wrapper.into_inner();
         if state.is_none() {
-            let context = match window.create_gl_context(GLVersion::GL33Core) {
+            // The newer one is only needed for some things, like compute shaders.
+            let context = match window
+                .create_gl_context(GLVersion::GL43Core)
+                .or_else(|_| window.create_gl_context(GLVersion::GL33Core))
+            {
                 Ok(context) => context,
                 Err(e) => {
                     report_missing(format!(
@@ -100,9 +104,10 @@ fn _ipm_delete(env: &mut Environment, object: u32) {
     with_renderer(env, |renderer, _| unsafe { renderer.delete(object) })
 }
 
-fn _ipm_buffer(env: &mut Environment, address: ConstVoidPtr, size: u32) -> u32 {
+/// `private` means that the app won't access the memory.
+fn _ipm_buffer(env: &mut Environment, address: ConstVoidPtr, size: u32, private: bool) -> u32 {
     with_renderer(env, |renderer, _| unsafe {
-        renderer.new_buffer(address.to_bits(), size)
+        renderer.new_buffer(address.to_bits(), size, private)
     })
 }
 
@@ -114,6 +119,14 @@ fn _ipm_texture(env: &mut Environment, settings: ConstPtr<u32>) -> u32 {
         unsafe {
             renderer.new_texture(kind, format, width, height, depth, layers, levels, samples)
         }
+    })
+}
+/// Make something that shares its content with a texture. `settings`: type,
+/// format, first level, levels, first layer, layers
+fn _ipm_texture_view(env: &mut Environment, texture: u32, settings: ConstPtr<u32>) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let [kind, format, level, levels, layer, layers] = read_array(mem, settings);
+        unsafe { renderer.new_texture_view(texture, kind, format, (level, levels), (layer, layers)) }
     })
 }
 /// `args`: level, layer, x, y, z, width, height, depth, bytes per row, bytes
@@ -287,6 +300,23 @@ fn _ipm_pipeline(
     })
 }
 
+fn _ipm_compute_pipeline(
+    env: &mut Environment,
+    library: u32,
+    index: u32,
+    error: MutPtr<u8>,
+    error_size: u32,
+) -> u32 {
+    with_renderer(env, |renderer, mem| {
+        let result = renderer.new_compute_pipeline((library, index as usize));
+        result.unwrap_or_else(|e| {
+            report_missing(format!("Metal compute shader: {}", e));
+            write_string(mem, error, error_size, &e);
+            0
+        })
+    })
+}
+
 fn _ipm_depth_stencil(env: &mut Environment, settings: ConstPtr<u32>, count: u32) -> u32 {
     with_renderer(env, |renderer, mem| {
         renderer.new_depth_stencil(&read_words(mem, settings, count))
@@ -320,8 +350,9 @@ fn _ipm_missing(env: &mut Environment, what: ConstPtr<u8>) {
 pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(_ipm_available()),
     export_c_func!(_ipm_delete(_)),
-    export_c_func!(_ipm_buffer(_, _)),
+    export_c_func!(_ipm_buffer(_, _, _)),
     export_c_func!(_ipm_texture(_)),
+    export_c_func!(_ipm_texture_view(_, _)),
     export_c_func!(_ipm_upload(_, _, _)),
     export_c_func!(_ipm_download(_, _, _)),
     export_c_func!(_ipm_sampler(_)),
@@ -330,6 +361,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(_ipm_specialize(_, _, _, _, _)),
     export_c_func!(_ipm_function(_, _, _, _)),
     export_c_func!(_ipm_pipeline(_, _, _, _, _, _)),
+    export_c_func!(_ipm_compute_pipeline(_, _, _, _)),
     export_c_func!(_ipm_depth_stencil(_, _)),
     export_c_func!(_ipm_commit(_, _)),
     export_c_func!(_ipm_present(_, _)),

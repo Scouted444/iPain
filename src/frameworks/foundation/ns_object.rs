@@ -71,6 +71,11 @@ pub const CLASSES: ClassExports = objc_classes! {
     cancel_perform_requests(env, run_loop, target, selector, arg);
 }
 
++ (())cancelPreviousPerformRequestsWithTarget:(id)target {
+    let run_loop: id = msg_class![env; NSRunLoop currentRunLoop];
+    super::ns_run_loop::cancel_all_perform_requests(env, run_loop, target);
+}
+
 + (bool)accessInstanceVariablesDirectly {
     true
 }
@@ -249,7 +254,11 @@ forUndefinedKey:(id)key { // NSString*
 }
 
 - (bool)respondsToSelector:(SEL)selector {
-    env.objc.object_has_method(&env.mem, this, selector)
+    env.objc.object_has_method(&env.mem, this, selector) || {
+        // See find_other_receiver
+        let copy = crate::modern::foundation::host_copy(env, this);
+        copy != this && env.objc.object_has_method(&env.mem, copy, selector)
+    }
 }
 
 - (id)performSelector:(SEL)sel {

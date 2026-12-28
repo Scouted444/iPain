@@ -12,8 +12,9 @@
 
 BOOL _ipm_available(void);
 void _ipm_delete(uint32_t object);
-uint32_t _ipm_buffer(const void *address, uint32_t size);
+uint32_t _ipm_buffer(const void *address, uint32_t size, BOOL is_private);
 uint32_t _ipm_texture(const uint32_t *settings);
+uint32_t _ipm_texture_view(uint32_t texture, const uint32_t *settings);
 void _ipm_upload(uint32_t texture, const uint32_t *args, const void *bytes);
 void _ipm_download(uint32_t texture, const uint32_t *args, void *bytes);
 uint32_t _ipm_sampler(const uint32_t *args);
@@ -21,13 +22,14 @@ uint32_t _ipm_library(const void *data, uint32_t size, char *error, uint32_t err
 uint32_t _ipm_compile(const char *source, char *error, uint32_t error_size);
 uint32_t _ipm_specialize(uint32_t library, const uint32_t *values, uint32_t count, const char *names, const uint32_t *named);
 uint32_t _ipm_function(uint32_t library, uint32_t index, char *name, uint32_t name_size);
+uint32_t _ipm_compute_pipeline(uint32_t library, uint32_t index, char *error, uint32_t error_size);
 uint32_t _ipm_pipeline(const uint32_t *vertex, const uint32_t *fragment, const uint32_t *settings, uint32_t count, char *error, uint32_t error_size);
 uint32_t _ipm_depth_stencil(const uint32_t *settings, uint32_t count);
 void _ipm_commit(const uint32_t *commands, uint32_t count);
 void _ipm_present(uint32_t texture, id layer);
 void _ipm_missing(const char *what);
 
-enum { BEGIN_RENDER = 1, END_RENDER, PIPELINE, BUFFER, BYTES, TEXTURE, SAMPLER, VIEWPORT, SCISSOR, CULL_MODE, WINDING, FILL_MODE, DEPTH_STENCIL, STENCIL_REFERENCE, BLEND_COLOR, DEPTH_BIAS, DEPTH_CLIP, DRAW, DRAW_INDEXED, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT, COPY_BUFFER_TO_TEXTURE = 30, COPY_TEXTURE_TO_BUFFER, COPY_TEXTURE, COPY_BUFFER, GENERATE_MIPMAPS, FILL_BUFFER };
+enum { BEGIN_RENDER = 1, END_RENDER, PIPELINE, BUFFER, BYTES, TEXTURE, SAMPLER, VIEWPORT, SCISSOR, CULL_MODE, WINDING, FILL_MODE, DEPTH_STENCIL, STENCIL_REFERENCE, BLEND_COLOR, DEPTH_BIAS, DEPTH_CLIP, DRAW, DRAW_INDEXED, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT, COPY_BUFFER_TO_TEXTURE = 30, COPY_TEXTURE_TO_BUFFER, COPY_TEXTURE, COPY_BUFFER, GENERATE_MIPMAPS, FILL_BUFFER, BEGIN_COMPUTE, SHARED_LENGTH, DISPATCH, DISPATCH_INDIRECT };
 
 static inline uint32_t bits(float value) { union { float f; uint32_t u; } convert = {value}; return convert.u; }
 static NSError *IPMetalError(NSString *domain, const char *message) {
@@ -168,9 +170,9 @@ static long long constant(const void *v, NSUInteger t, NSUInteger i) {
 @interface IPMetalObject : NSObject { @public uint32_t _handle; }
 @property(copy) NSString *label; @property(readonly) id device;
 @end
-@interface IPBuffer : IPMetalObject <MTLBuffer> { @public void *_contents; NSUInteger _length; BOOL _owned; void (^_deallocator)(void *, NSUInteger); }
+@interface IPBuffer : IPMetalObject <MTLBuffer> { @public void *_contents; NSUInteger _length, _storage; BOOL _owned; void (^_deallocator)(void *, NSUInteger); }
 @end
-@interface IPTexture : IPMetalObject <MTLTexture> { @public MTLTextureDescriptor *_descriptor; id _parent; }
+@interface IPTexture : IPMetalObject <MTLTexture> { @public MTLTextureDescriptor *_descriptor; id _parent; BOOL _is_same; }
 @end
 @interface IPFunction : IPMetalObject <MTLFunction> { @public uint32_t _index, _kind; NSString *_name; IPMetalObject *_library; }
 @end
@@ -187,6 +189,11 @@ static long long constant(const void *v, NSUInteger t, NSUInteger i) {
 - (NSUInteger)setPurgeableState:(NSUInteger)s { return 2; } - (NSUInteger)storageMode { return 0; } - (NSUInteger)cpuCacheMode { return 0; } - (NSUInteger)hazardTrackingMode { return 0; } - (NSUInteger)resourceOptions { return 0; } - (id)heap { return nil; } - (BOOL)isAliasable { return NO; } - (void)makeAliasable {}
 // Of pipelines
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 512; } - (NSUInteger)threadExecutionWidth { return 32; }
+@end
+@interface IPComputePipeline : IPMetalObject
+@end
+@implementation IPComputePipeline
+- (NSUInteger)staticThreadgroupMemoryLength { return 0; }
 @end
 /// Memory that an app manages by itself. Resources get their own memory here.
 @interface IPHeap : IPMetalObject { @public NSUInteger _size, _used, _storage, _type; }
@@ -205,14 +212,14 @@ static long long constant(const void *v, NSUInteger t, NSUInteger i) {
 @end
 @implementation IPBuffer
 - (void)dealloc { if (_deallocator) _deallocator(_contents, _length); else if (_owned) free(_contents); }
-- (void *)contents { return _contents; } - (NSUInteger)length { return _length; } - (NSUInteger)allocatedSize { return _length; }
+- (void *)contents { return _storage == 2 ? NULL : _contents; } - (NSUInteger)storageMode { return _storage; } - (NSUInteger)resourceOptions { return _storage << 4; } - (NSUInteger)length { return _length; } - (NSUInteger)allocatedSize { return _length; }
 - (void)didModifyRange:(NSRange)r {} - (void)addDebugMarker:(NSString *)m range:(NSRange)r {} - (void)removeAllDebugMarkers {}
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r { _ipm_missing("textures that share memory with a buffer"); return nil; }
 @end
 @implementation IPTexture
 - (NSUInteger)textureType { return _descriptor.textureType; } - (NSUInteger)pixelFormat { return _descriptor.pixelFormat; } - (NSUInteger)width { return _descriptor.width; } - (NSUInteger)height { return _descriptor.height; } - (NSUInteger)depth { return _descriptor.depth; } - (NSUInteger)mipmapLevelCount { return _descriptor.mipmapLevelCount; } - (NSUInteger)sampleCount { return _descriptor.sampleCount; } - (NSUInteger)arrayLength { return _descriptor.arrayLength; } - (NSUInteger)usage { return _descriptor.usage; } - (NSUInteger)storageMode { return _descriptor.storageMode; } - (NSUInteger)allocatedSize { return self.width * self.height * 4; }
 - (BOOL)isFramebufferOnly { return NO; } - (id)parentTexture { return _parent; } - (id)buffer { return nil; } - (id)rootResource { return nil; } - (void *)iosurface { return NULL; } - (BOOL)isShareable { return NO; }
-- (void)dealloc { if (_parent) _handle = 0; }
+- (void)dealloc { if (_is_same) _handle = 0; }
 - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s withBytes:(const void *)b bytesPerRow:(NSUInteger)p bytesPerImage:(NSUInteger)i {
 	uint32_t args[] = {l, s, r.origin.x, r.origin.y, r.origin.z, r.size.width, r.size.height, r.size.depth, p, i};
 	_ipm_upload(_handle, args, b);
@@ -223,12 +230,17 @@ static long long constant(const void *v, NSUInteger t, NSUInteger i) {
 	_ipm_download(_handle, args, b);
 }
 - (void)getBytes:(void *)b bytesPerRow:(NSUInteger)p fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l { [self getBytes:b bytesPerRow:p bytesPerImage:0 fromRegion:r mipmapLevel:l slice:0]; }
-- (id)newTextureViewWithPixelFormat:(NSUInteger)f { return [self newTextureViewWithPixelFormat:f textureType:self.textureType levels:NSMakeRange(0, self.mipmapLevelCount) slices:NSMakeRange(0, self.arrayLength)]; }
+- (id)newTextureViewWithPixelFormat:(NSUInteger)f { return [self newTextureViewWithPixelFormat:f textureType:self.textureType levels:NSMakeRange(0, self.mipmapLevelCount) slices:NSMakeRange(0, self.arrayLength * (self.textureType == 5 || self.textureType == 6 ? 6 : 1))]; }
 - (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s {
-	// OpenGL 3.3 doesn't have these. If it's just the same texture, there is no
-	// need for it.
-	if (f != self.pixelFormat || t != self.textureType || l.location || s.location) _ipm_missing("texture views with a different format");
-	IPTexture *view = [IPTexture new]; view->_handle = _handle; view->_descriptor = _descriptor; view->_parent = self; return view;
+	// OpenGL doesn't have this for everything. If it's just the same texture,
+	// there's no need for it.
+	BOOL same = f == self.pixelFormat && t == self.textureType && !l.location && !s.location && l.length == self.mipmapLevelCount;
+	uint32_t settings[] = {t, f, l.location, l.length, s.location, s.length}, handle = same ? 0 : _ipm_texture_view(_handle, settings);
+	if (!same && !handle) _ipm_missing("texture views with a different format");
+	IPTexture *view = [IPTexture new]; view->_parent = self;
+	if (!handle) { view->_handle = _handle; view->_descriptor = _descriptor; view->_is_same = YES; return view; }
+	MTLTextureDescriptor *d = [_descriptor copy]; d.pixelFormat = f; d.textureType = t; d.width = MAX(d.width >> l.location, 1ul); d.height = MAX(d.height >> l.location, 1ul); d.depth = MAX(d.depth >> l.location, 1ul); d.mipmapLevelCount = l.length; d.arrayLength = t == 3 ? s.length : t == 6 ? s.length / 6 : 1;
+	view->_handle = handle; view->_descriptor = d; return view;
 }
 @end
 @implementation IPFunction
@@ -293,14 +305,24 @@ static uint32_t handle(__unsafe_unretained id object) { return object ? ((__brid
 @end
 #define EMIT(command, ...) ({ uint32_t _args[] = {__VA_ARGS__}; uint32_t *_out = emit(_commands, command, sizeof _args / 4); for (NSUInteger _i = 0; _i < sizeof _args / 4; _i++) _out[_i] = _args[_i]; })
 
-@interface IPEncoder : IPMetalObject <MTLCommandEncoder> { @public IPCommands *_commands; IPCommands *_target; }
+@interface IPEncoder : IPMetalObject <MTLCommandEncoder> { @public IPCommands *_commands; IPCommands *_target; __unsafe_unretained id _buffers[3][31]; }
 @end
 @implementation IPEncoder
 - (void)endEncoding {} - (void)insertDebugSignpost:(NSString *)s {} - (void)pushDebugGroup:(NSString *)s {} - (void)popDebugGroup {}
+// The last argument is 0 for vertex shaders, 1 for fragment shaders and 2 for
+// compute shaders.
+- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i stage:(int)s { if (i > 30) return; keep(_commands, b); _buffers[s][i] = b; EMIT(BUFFER, s, i, handle(b), o); }
+- (void)setBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i stage:(int)s {
+	if (i > 30 || !b) return;
+	uint32_t *args = emit(_commands, BYTES, 2 + (l + 3) / 4); args[0] = s; args[1] = i; _buffers[s][i] = nil;
+	memcpy(args + 2, b, l);
+}
+- (void)setTexture:(id)t atIndex:(NSUInteger)i stage:(int)s { keep(_commands, t); EMIT(TEXTURE, s, i, handle(t)); }
+- (void)setSampler:(id)t atIndex:(NSUInteger)i stage:(int)s { keep(_commands, t); EMIT(SAMPLER, s, i, handle(t)); }
 - (void)updateFence:(id)f {} - (void)waitForFence:(id)f {} - (void)updateFence:(id)f afterStages:(NSUInteger)s {} - (void)waitForFence:(id)f beforeStages:(NSUInteger)s {}
 @end
 
-@interface IPRenderEncoder : IPEncoder <MTLRenderCommandEncoder> { __unsafe_unretained id _buffers[2][31]; @public BOOL _is_child; }
+@interface IPRenderEncoder : IPEncoder <MTLRenderCommandEncoder> { @public BOOL _is_child; }
 @end
 @implementation IPRenderEncoder
 static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescriptor *d) {
@@ -321,21 +343,13 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 - (void)endEncoding { if (!_is_child) emit(_commands, END_RENDER, 0); }
 - (void)setRenderPipelineState:(id)p { keep(_commands, p); EMIT(PIPELINE, handle(p)); }
 
-- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i stage:(int)s { if (i > 30) return; keep(_commands, b); _buffers[s][i] = b; EMIT(BUFFER, s, i, handle(b), o); }
-- (void)setBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i stage:(int)s {
-	if (i > 30 || !b) return;
-	uint32_t *args = emit(_commands, BYTES, 2 + (l + 3) / 4); args[0] = s; args[1] = i; _buffers[s][i] = nil;
-	memcpy(args + 2, b, l);
-}
 - (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self setBuffer:b offset:o atIndex:i stage:0]; } - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self setBuffer:b offset:o atIndex:i stage:1]; }
 - (void)setVertexBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { [self setBuffer:_buffers[0][i] offset:o atIndex:i stage:0]; } - (void)setFragmentBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { [self setBuffer:_buffers[1][i] offset:o atIndex:i stage:1]; }
 - (void)setVertexBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i { [self setBytes:b length:l atIndex:i stage:0]; } - (void)setFragmentBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i { [self setBytes:b length:l atIndex:i stage:1]; }
 - (void)setVertexBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setBuffer:b[i] offset:o[i] atIndex:r.location + i stage:0]; } - (void)setFragmentBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setBuffer:b[i] offset:o[i] atIndex:r.location + i stage:1]; }
 
-- (void)setTexture:(id)t atIndex:(NSUInteger)i stage:(int)s { keep(_commands, t); EMIT(TEXTURE, s, i, handle(t)); }
 - (void)setVertexTexture:(id)t atIndex:(NSUInteger)i { [self setTexture:t atIndex:i stage:0]; } - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i { [self setTexture:t atIndex:i stage:1]; }
 - (void)setVertexTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setTexture:t[i] atIndex:r.location + i stage:0]; } - (void)setFragmentTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setTexture:t[i] atIndex:r.location + i stage:1]; }
-- (void)setSampler:(id)t atIndex:(NSUInteger)i stage:(int)s { keep(_commands, t); EMIT(SAMPLER, s, i, handle(t)); }
 - (void)setVertexSamplerState:(id)t atIndex:(NSUInteger)i { [self setSampler:t atIndex:i stage:0]; } - (void)setFragmentSamplerState:(id)t atIndex:(NSUInteger)i { [self setSampler:t atIndex:i stage:1]; }
 - (void)setFragmentSamplerState:(id)t lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { [self setSampler:t atIndex:i stage:1]; } - (void)setVertexSamplerState:(id)t lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { [self setSampler:t atIndex:i stage:0]; }
 - (void)setVertexSamplerStates:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setSampler:t[i] atIndex:r.location + i stage:0]; } - (void)setFragmentSamplerStates:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setSampler:t[i] atIndex:r.location + i stage:1]; }
@@ -395,13 +409,19 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 - (void)synchronizeResource:(id)r {} - (void)optimizeContentsForGPUAccess:(id)t {} - (void)optimizeContentsForCPUAccess:(id)t {}
 @end
 
-/// Compute shaders aren't supported yet. This makes it possible for apps that
-/// only use them for something optional to continue.
-@interface IPComputeEncoder : IPEncoder
+@interface IPComputeEncoder : IPEncoder <MTLComputeCommandEncoder>
 @end
 @implementation IPComputeEncoder
-- (void)setComputePipelineState:(id)p {} - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {} - (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i {} - (void)setBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i {} - (void)setBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r {} - (void)setTexture:(id)t atIndex:(NSUInteger)i {} - (void)setTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r {} - (void)setSamplerState:(id)s atIndex:(NSUInteger)i {} - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r {} - (void)setThreadgroupMemoryLength:(NSUInteger)l atIndex:(NSUInteger)i {} - (void)useResource:(id)r usage:(NSUInteger)u {} - (void)memoryBarrierWithScope:(NSUInteger)s {} - (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)c {}
-- (void)dispatchThreadgroups:(MTLSize)a threadsPerThreadgroup:(MTLSize)b { _ipm_missing("compute shaders"); } - (void)dispatchThreads:(MTLSize)a threadsPerThreadgroup:(MTLSize)b { _ipm_missing("compute shaders"); } - (void)dispatchThreadgroupsWithIndirectBuffer:(id)i indirectBufferOffset:(NSUInteger)o threadsPerThreadgroup:(MTLSize)b { _ipm_missing("compute shaders"); }
+- (void)setComputePipelineState:(id)p { keep(_commands, p); EMIT(PIPELINE, handle(p)); }
+- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self setBuffer:b offset:o atIndex:i stage:2]; } - (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (i < 31) [self setBuffer:_buffers[2][i] offset:o atIndex:i stage:2]; } - (void)setBytes:(const void *)b length:(NSUInteger)l atIndex:(NSUInteger)i { [self setBytes:b length:l atIndex:i stage:2]; }
+- (void)setBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setBuffer:b[i] offset:o[i] atIndex:r.location + i stage:2]; }
+- (void)setTexture:(id)t atIndex:(NSUInteger)i { [self setTexture:t atIndex:i stage:2]; } - (void)setTextures:(const id __unsafe_unretained *)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setTexture:t[i] atIndex:r.location + i stage:2]; }
+- (void)setSamplerState:(id)s atIndex:(NSUInteger)i { [self setSampler:s atIndex:i stage:2]; } - (void)setSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { [self setSampler:s atIndex:i stage:2]; } - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setSampler:s[i] atIndex:r.location + i stage:2]; }
+- (void)setThreadgroupMemoryLength:(NSUInteger)l atIndex:(NSUInteger)i { EMIT(SHARED_LENGTH, i, l); }
+- (NSUInteger)dispatchType { return 0; } - (void)setStageInRegion:(MTLRegion)r {} - (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h {} - (void)useResource:(id)r usage:(NSUInteger)u {} - (void)useResources:(const id __unsafe_unretained *)r count:(NSUInteger)c usage:(NSUInteger)u {} - (void)useHeap:(id)h {} - (void)useHeaps:(const id __unsafe_unretained *)h count:(NSUInteger)c {} - (void)memoryBarrierWithScope:(NSUInteger)s {} - (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)c {}
+- (void)dispatchThreadgroups:(MTLSize)a threadsPerThreadgroup:(MTLSize)b { EMIT(DISPATCH, a.width, a.height, a.depth, b.width, b.height, b.depth, 0); }
+- (void)dispatchThreads:(MTLSize)a threadsPerThreadgroup:(MTLSize)b { EMIT(DISPATCH, a.width, a.height, a.depth, b.width, b.height, b.depth, 1); }
+- (void)dispatchThreadgroupsWithIndirectBuffer:(id)i indirectBufferOffset:(NSUInteger)o threadsPerThreadgroup:(MTLSize)b { keep(_commands, i); EMIT(DISPATCH_INDIRECT, handle(i), o, b.width, b.height, b.depth); }
 @end
 
 @interface IPCommandBuffer : IPMetalObject <MTLCommandBuffer> { @public IPCommands *_commands; id _queue; }
@@ -415,7 +435,7 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 - (id)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d { begin(_commands, d); return [self encoder:[IPRenderEncoder class]]; }
 - (id)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d { begin(_commands, d); return [self encoder:[IPParallelEncoder class]]; }
 - (id)blitCommandEncoder { return [self encoder:[IPBlitEncoder class]]; } - (id)blitCommandEncoderWithDescriptor:(id)d { return [self blitCommandEncoder]; }
-- (id)computeCommandEncoder { return [self encoder:[IPComputeEncoder class]]; } - (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { return [self computeCommandEncoder]; } - (id)computeCommandEncoderWithDescriptor:(id)d { return [self computeCommandEncoder]; }
+- (id)computeCommandEncoder { emit(_commands, BEGIN_COMPUTE, 0); return [self encoder:[IPComputeEncoder class]]; } - (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { return [self computeCommandEncoder]; } - (id)computeCommandEncoderWithDescriptor:(id)d { return [self computeCommandEncoder]; }
 - (void)presentDrawable:(id)d { if (!d) return; if (!_drawables) _drawables = [NSMutableArray new]; [_drawables addObject:d]; } - (void)presentDrawable:(id)d atTime:(double)t { [self presentDrawable:d]; } - (void)presentDrawable:(id)d afterMinimumDuration:(double)t { [self presentDrawable:d]; }
 - (void)addScheduledHandler:(void (^)(id))b { if (!_scheduled) _scheduled = [NSMutableArray new]; [_scheduled addObject:[b copy]]; } - (void)addCompletedHandler:(void (^)(id))b { if (!_completed) _completed = [NSMutableArray new]; [_completed addObject:[b copy]]; }
 - (void)commit {
@@ -440,17 +460,17 @@ static void begin(__unsafe_unretained IPCommands *_commands, MTLRenderPassDescri
 @implementation IPDevice
 + (IPDevice *)shared { static IPDevice *device; static dispatch_once_t once; dispatch_once(&once, ^{ if (_ipm_available()) device = [self new]; }); return device; }
 - (NSString *)name { return @"iPain GPU"; } - (uint64_t)registryID { return 1; } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { return YES; } - (uint64_t)recommendedMaxWorkingSetSize { return 1ull << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxBufferLength { return 1ul << 28; } - (NSUInteger)maxThreadgroupMemoryLength { return 16384; } - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(512, 512, 512); } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 0; } - (NSUInteger)maxArgumentBufferSamplerCount { return 16; } - (BOOL)areProgrammableSamplePositionsSupported { return NO; } - (BOOL)areRasterOrderGroupsSupported { return NO; } - (BOOL)supportsShaderBarycentricCoordinates { return NO; } - (BOOL)supportsRaytracing { return NO; } - (BOOL)supportsDynamicLibraries { return NO; } - (BOOL)supportsFunctionPointers { return NO; } - (BOOL)supportsQueryTextureLOD { return NO; } - (BOOL)supports32BitFloatFiltering { return YES; } - (BOOL)supports32BitMSAA { return YES; } - (BOOL)supportsPullModelInterpolation { return NO; } - (BOOL)supportsBCTextureCompression { return YES; } - (NSArray *)counterSets { return nil; }
-// What an iPhone 5s to 6s can do. Apps then avoid things that aren't supported here.
-- (BOOL)supportsFeatureSet:(NSUInteger)s { return s <= 1 || s == 2 || s == 3; } - (BOOL)supportsFamily:(NSInteger)f { return f == 1001 || f == 3001; } - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 2 || c == 4; } - (BOOL)supportsVertexAmplificationCount:(NSUInteger)c { return c == 1; } - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)c { return NO; }
+// What an iPhone 6 can do. Apps then avoid things that aren't supported here.
+- (BOOL)supportsFeatureSet:(NSUInteger)s { return s <= 3 || s == 5 || s == 6 || s == 8 || s == 9 || s == 12 || s == 13; } - (BOOL)supportsFamily:(NSInteger)f { return f == 1001 || f == 1002 || f == 3001; } - (BOOL)supportsTextureSampleCount:(NSUInteger)c { return c == 1 || c == 2 || c == 4; } - (BOOL)supportsVertexAmplificationCount:(NSUInteger)c { return c == 1; } - (BOOL)supportsRasterizationRateMapWithLayerCount:(NSUInteger)c { return NO; }
 - (BOOL)supportsCounterSampling:(NSUInteger)p { return NO; } - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)l options:(NSUInteger)o { return (MTLSizeAndAlign){(l + 255) & ~255ul, 256}; } - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d { NSUInteger s = d.width * d.height * MAX(d.depth, 1ul) * MAX(d.arrayLength, 1ul) * MAX(d.sampleCount, 1ul) * 16; return (MTLSizeAndAlign){(s * 4 / 3 + 65535) & ~65535ul, 65536}; } - (void)sampleTimestamps:(uint64_t *)c gpuTimestamp:(uint64_t *)g { *c = *g = (uint64_t)(CACurrentMediaTime() * 1e9); }
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(NSUInteger)f { return 64; } - (void)getDefaultSamplePositions:(void *)p count:(NSUInteger)c {}
 
 - (id<MTLCommandQueue>)newCommandQueue { return [IPCommandQueue new]; } - (id)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)c { return [IPCommandQueue new]; } - (id)newFence { return [IPEvent new]; } - (id)newEvent { return [IPEvent new]; } - (id)newSharedEvent { return [IPEvent new]; } - (id)newHeapWithDescriptor:(MTLHeapDescriptor *)d { IPHeap *h = [IPHeap new]; h->_size = d.size; h->_storage = d.storageMode; h->_type = d.type; return h; }
 
-static IPBuffer *makeBuffer(void *contents, NSUInteger length) { IPBuffer *b = [IPBuffer new]; b->_contents = contents; b->_length = length; b->_handle = _ipm_buffer(contents, length); return b; }
-- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o { if (!l) return nil; void *p = calloc(1, l); IPBuffer *b = makeBuffer(p, l); b->_owned = YES; return b; }
+static IPBuffer *makeBuffer(void *contents, NSUInteger length, NSUInteger options) { IPBuffer *b = [IPBuffer new]; b->_contents = contents; b->_length = length; b->_storage = options >> 4 & 15; b->_handle = _ipm_buffer(contents, length, b->_storage == 2); return b; }
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)l options:(NSUInteger)o { if (!l) return nil; void *p = calloc(1, l); IPBuffer *b = makeBuffer(p, l, o); b->_owned = YES; return b; }
 - (id<MTLBuffer>)newBufferWithBytes:(const void *)d length:(NSUInteger)l options:(NSUInteger)o { IPBuffer *b = (IPBuffer *)[self newBufferWithLength:l options:o]; if (b && d) memcpy(b->_contents, d, l); return b; }
-- (id)newBufferWithBytesNoCopy:(void *)d length:(NSUInteger)l options:(NSUInteger)o deallocator:(void (^)(void *, NSUInteger))f { IPBuffer *b = makeBuffer(d, l); b->_deallocator = [f copy]; return b; }
+- (id)newBufferWithBytesNoCopy:(void *)d length:(NSUInteger)l options:(NSUInteger)o deallocator:(void (^)(void *, NSUInteger))f { IPBuffer *b = makeBuffer(d, l, o); b->_deallocator = [f copy]; return b; }
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {
 	uint32_t settings[] = {d.textureType, d.pixelFormat, d.width, d.height, d.depth, d.arrayLength, d.mipmapLevelCount, d.sampleCount};
 	uint32_t handle = _ipm_texture(settings); if (!handle) return nil;
@@ -525,9 +545,14 @@ size_t dispatch_data_get_size(id data); id dispatch_data_create_map(id data, con
 - (id)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { if (r) *r = nil; return [self newRenderPipelineStateWithDescriptor:d error:e]; }
 - (void)newRenderPipelineStateWithDescriptor:(id)d completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; b(p, e); }
 - (void)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))b { NSError *e = nil; id p = [self newRenderPipelineStateWithDescriptor:d error:&e]; b(p, nil, e); }
-- (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e { _ipm_missing("compute shaders"); if (e) *e = IPMetalError(@"MTLComputePipelineErrorDomain", "iPain doesn't support compute shaders yet"); return nil; }
-- (id)newComputePipelineStateWithFunction:(id)f options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { return [self newComputePipelineStateWithFunction:f error:e]; } - (id)newComputePipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { return [self newComputePipelineStateWithFunction:nil error:e]; }
-- (void)newComputePipelineStateWithFunction:(id)f completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; [self newComputePipelineStateWithFunction:f error:&e]; b(nil, e); }
+- (id)newComputePipelineStateWithFunction:(IPFunction *)f error:(NSError **)e {
+	char message[1024] = "no function"; uint32_t handle = f ? _ipm_compute_pipeline(f->_library->_handle, f->_index, message, sizeof message) : 0;
+	if (e) *e = handle ? nil : IPMetalError(@"MTLComputePipelineErrorDomain", message);
+	if (!handle) return nil;
+	IPComputePipeline *p = [IPComputePipeline new]; p->_handle = handle; return p;
+}
+- (id)newComputePipelineStateWithFunction:(id)f options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:f error:e]; } - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(id __autoreleasing *)r error:(NSError **)e { if (r) *r = nil; return [self newComputePipelineStateWithFunction:d.computeFunction error:e]; }
+- (void)newComputePipelineStateWithFunction:(id)f completionHandler:(void (^)(id, NSError *))b { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; b(p, e); } - (void)newComputePipelineStateWithFunction:(id)f options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))b { NSError *e = nil; id p = [self newComputePipelineStateWithFunction:f error:&e]; b(p, nil, e); } - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))b { [self newComputePipelineStateWithFunction:d.computeFunction options:o completionHandler:b]; }
 @end
 id<MTLDevice> MTLCreateSystemDefaultDevice(void) { return [IPDevice shared]; }
 

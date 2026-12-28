@@ -59,6 +59,10 @@ fn maybe_initialize_class(env: &mut Environment, receiver: id) {
         return;
     };
 
+    if !is_metaclass {
+        super::classes::finish_swift_class(env, receiver);
+    }
+
     if is_metaclass || is_initialized == InitializationStatus::Initialized {
         // On the offchance that this is a metaclass, we don't need to send
         // +initialize to it. We also don't need to send it if the class is
@@ -160,6 +164,31 @@ fn maybe_initialize_class(env: &mut Environment, receiver: id) {
     }
 }
 
+/// Find an object that can handle a message that an object doesn't understand.
+fn find_other_receiver(env: &mut Environment, receiver: id, selector: SEL) -> id {
+    let forwarding = env
+        .objc
+        .register_host_selector("forwardingTargetForSelector:".to_string(), &mut env.mem);
+    let class = ObjC::read_isa(receiver, &env.mem);
+    if selector != forwarding && env.objc.class_has_method(class, forwarding) {
+        let target: id = msg_send(env, (receiver, forwarding, selector));
+        if target != nil && target != receiver {
+            return target;
+        }
+    }
+    // Swift has its own strings and collections, which don't have all methods.
+    let copy = crate::modern::foundation::host_copy(env, receiver);
+    if copy == receiver {
+        return nil;
+    }
+    let class = ObjC::read_isa(copy, &env.mem);
+    if env.objc.class_has_method(class, selector) {
+        copy
+    } else {
+        nil
+    }
+}
+
 /// The core implementation of `objc_msgSend`, the main function of Objective-C.
 ///
 /// Note that while only two parameters (usually receiver and selector) are
@@ -207,6 +236,17 @@ fn objc_msgSend_inner(
     loop {
         if class == nil {
             assert!(class != orig_class);
+
+            if is_64bit() && super2.is_none() {
+                let regs = env.cpu.save_arguments();
+                let target = find_other_receiver(env, receiver, selector);
+                env.cpu.restore_arguments(regs);
+                if target != nil {
+                    env.cpu.x_mut()[0] = target.to_bits().into();
+                    objc_msgSend_inner(env, target, selector, None, tolerate_type_mismatch, true);
+                    return;
+                }
+            }
 
             let class_host_object = env.objc.get_host_object(orig_class).unwrap();
             let &super::ClassHostObject {

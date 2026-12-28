@@ -15,9 +15,10 @@ use super::{
     id, ivar_list_t, method_list_t, nil, objc_object, AnyHostObject, HostIMP, HostObject, ObjC,
     IMP, SEL,
 };
+use crate::abi::{CallFromHost, GuestFunction};
 use crate::libc::string::strdup;
 use crate::mach_o::MachO;
-use crate::mem::{ConstPtr, ConstVoidPtr, GuestUSize, Mem, MutPtr, Ptr, SafeRead};
+use crate::mem::{ConstPtr, ConstVoidPtr, GuestUSize, Mem, MutPtr, MutVoidPtr, Ptr, SafeRead};
 use crate::Environment;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
@@ -53,6 +54,8 @@ pub(super) struct ClassHostObject {
     pub(super) instance_size: GuestUSize,
     /// Checks if +initialize has been called yet.
     pub(super) is_initialized: InitializationStatus,
+    /// See [finish_swift_class].
+    pub(super) swift_initializer: Option<GuestFunction>,
 }
 impl HostObject for ClassHostObject {}
 
@@ -104,7 +107,7 @@ unsafe impl SafeRead for class_t {}
 #[repr(C, packed)]
 #[allow(dead_code)]
 struct class_rw_t {
-    _flags: u32,
+    flags: u32,
     instance_start: GuestUSize,
     instance_size: GuestUSize,
     _reserved: u32,
@@ -410,6 +413,7 @@ impl ClassHostObject {
             instance_size: size,
             ivars: HashMap::default(),
             is_initialized: InitializationStatus::NotInitialized,
+            swift_initializer: None,
         }
     }
 
@@ -419,6 +423,7 @@ impl ClassHostObject {
         } = mem.read(class.cast());
         let data = class_data(data);
         let class_rw_t {
+            flags,
             instance_start,
             instance_size,
             name,
@@ -439,7 +444,17 @@ impl ClassHostObject {
             instance_size,
             ivars: HashMap::new(),
             is_initialized: InitializationStatus::NotInitialized,
+            swift_initializer: None,
         };
+        // Some Swift classes are only complete once this function was called.
+        const HAS_SWIFT_INITIALIZER: u32 = 1 << 6;
+        if is_64bit() && !is_metaclass && flags & HAS_SWIFT_INITIALIZER != 0 {
+            let function: u32 = mem.read(ConstPtr::from_bits(data.to_bits() + 72));
+            if function != 0 {
+                host_object.swift_initializer =
+                    Some(GuestFunction::from_addr_with_thumb_bit(function));
+            }
+        }
 
         if !base_methods.is_null() {
             host_object.add_methods_from_bin(base_methods, mem, objc);
@@ -737,6 +752,17 @@ impl ObjC {
         // reconciliation for _all of subclasses_
         while !queue.is_empty() {
             let next = queue.pop_front().unwrap();
+            self.reconcile_ivars(next, mem);
+            if let Some(subclasses) = inverted_inheritance.get(&next) {
+                queue.extend(subclasses);
+            }
+        }
+    }
+
+    /// Move the instance variables of a class if its superclass is larger than
+    /// it was when the class was compiled.
+    fn reconcile_ivars(&mut self, next: Class, mem: &mut Mem) {
+        {
             let (need, mut diff) = self.need_ivar_reconciliation(next);
             if need {
                 let ClassHostObject {
@@ -782,11 +808,41 @@ impl ObjC {
 
                 *instance_start += diff;
                 *instance_size += diff;
-            }
-            if let Some(subclasses) = inverted_inheritance.get(&next) {
-                queue.extend(subclasses);
+                if is_64bit() {
+                    // In case the class gets registered again
+                    let (start, size) = (*instance_start, *instance_size);
+                    let class_t { data, .. } = mem.read(next.cast());
+                    let data: MutPtr<GuestUSize> = class_data(data).cast_mut().cast();
+                    if !data.is_null() {
+                        mem.write(data + 1, start);
+                        mem.write(data + 2, size);
+                    }
+                }
             }
         }
+    }
+
+    /// Register a class that Swift made or changed while the app is running.
+    pub(super) fn register_dynamic_class(&mut self, class: Class, mem: &mut Mem) {
+        let metaclass = Self::read_isa(class, mem);
+        for (class, is_metaclass) in [(class, false), (metaclass, true)] {
+            let new = ClassHostObject::from_bin(class, is_metaclass, mem, self);
+            let known = self
+                .get_host_object(class)
+                .is_some_and(|object| object.as_any().is::<ClassHostObject>());
+            if known {
+                let old: &mut ClassHostObject = self.borrow_mut(class);
+                old.superclass = new.superclass;
+                old.instance_start = new.instance_start;
+                old.instance_size = new.instance_size;
+                old.swift_initializer = None;
+            } else if !self.objects.contains_key(&class) {
+                self.register_static_object(class, Box::new(new));
+            }
+        }
+        self.reconcile_ivars(class, mem);
+        let name = self.get_class_name(class).to_string();
+        self.classes.entry(name).or_insert(class);
     }
 
     fn need_ivar_reconciliation(&mut self, class: Class) -> (bool, u32) {
@@ -944,6 +1000,7 @@ impl ObjC {
                         instance_size: Default::default(),
                         ivars: Default::default(),
                         is_initialized: InitializationStatus::NotInitialized,
+                        swift_initializer: None,
                     },
                 );
                 log_dbg!(
@@ -1032,7 +1089,77 @@ impl ObjC {
     }
 }
 
+/// Some Swift classes have a function that calculates their layout. Real iOS
+/// calls it before a class is used for the first time.
+pub fn finish_swift_class(env: &mut Environment, class: Class) {
+    let Some(object) = env.objc.get_host_object(class) else {
+        return;
+    };
+    let Some(&ClassHostObject {
+        swift_initializer: Some(function),
+        superclass,
+        ..
+    }) = object.as_any().downcast_ref()
+    else {
+        return;
+    };
+    env.objc
+        .borrow_mut::<ClassHostObject>(class)
+        .swift_initializer = None;
+    if superclass != nil {
+        finish_swift_class(env, superclass);
+    }
+    let regs = env.cpu.save_arguments();
+    let _: Class = function.call_from_host(env, (class, MutVoidPtr::null()));
+    env.cpu.restore_arguments(regs);
+}
+/// Swift only gives names to classes it created when they're needed.
+fn name_class(env: &mut Environment, class: Class) {
+    let metaclass = ObjC::read_isa(class, &env.mem);
+    let [data, meta_data] = [class, metaclass].map(|class| {
+        let class_t { data, .. } = env.mem.read(class.cast());
+        class_data(data).cast_mut().cast::<u64>()
+    });
+    if env.mem.read(data + 3) != 0 {
+        return;
+    }
+    let name: ConstPtr<u8> = match super::runtime::class_namer(env) {
+        Some(namer) => namer.call_from_host(env, (class,)),
+        None => Ptr::null(),
+    };
+    let name = if name.is_null() {
+        let name = format!("UnnamedSwiftClass{:x}", class.to_bits());
+        env.mem.alloc_and_write_cstr(name.as_bytes()).cast_const()
+    } else {
+        name
+    };
+    env.mem.write(data + 3, name.to_bits().into());
+    env.mem.write(meta_data + 3, name.to_bits().into());
+}
+/// Swift calls this for classes that it created, or whose layout changed.
+pub(super) fn _objc_realizeClassFromSwift(
+    env: &mut Environment,
+    class: Class,
+    _previously: Class,
+) -> Class {
+    name_class(env, class);
+    env.objc.register_dynamic_class(class, &mut env.mem);
+    class
+}
+pub(super) fn objc_readClassPair(
+    env: &mut Environment,
+    class: Class,
+    _image_info: ConstVoidPtr,
+) -> Class {
+    name_class(env, class);
+    env.objc.register_dynamic_class(class, &mut env.mem);
+    class
+}
+
 pub(super) fn objc_getClass(env: &mut Environment, name: ConstPtr<u8>) -> id {
+    if is_64bit() {
+        return super::runtime::objc_lookUpClass(env, name);
+    }
     if is_64bit() {
         return super::runtime::objc_lookUpClass(env, name);
     }
@@ -1043,6 +1170,11 @@ pub(super) fn objc_getClass(env: &mut Environment, name: ConstPtr<u8>) -> id {
 }
 
 pub(super) fn class_getSuperclass(env: &mut Environment, cls: Class) -> Class {
+    if is_64bit() && cls != nil && env.objc.get_host_object(cls).is_none() {
+        // Swift asks for this before the class is registered.
+        let class_t { superclass, .. } = env.mem.read(cls.cast());
+        return superclass;
+    }
     if cls == nil {
         nil
     } else {

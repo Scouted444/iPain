@@ -345,8 +345,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 };
 
 pub fn to_rust_slice(env: &mut Environment, data: id) -> &[u8] {
-    let borrowed_data = env.objc.borrow::<NSDataHostObject>(data);
-    assert!(!borrowed_data.bytes.is_null() && borrowed_data.length != 0);
-    env.mem
-        .bytes_at(borrowed_data.bytes.cast(), borrowed_data.length)
+    // Swift has its own subclass.
+    let (bytes, length): (ConstVoidPtr, NSUInteger) = if crate::abi64::is_64bit() {
+        (msg![env; data bytes], msg![env; data length])
+    } else {
+        let borrowed_data = env.objc.borrow::<NSDataHostObject>(data);
+        (borrowed_data.bytes.cast_const(), borrowed_data.length)
+    };
+    if bytes.is_null() || length == 0 {
+        return &[];
+    }
+    env.mem.bytes_at(bytes.cast(), length)
 }

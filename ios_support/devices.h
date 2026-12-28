@@ -87,6 +87,9 @@
 @end
 @interface NSInputStream : NSObject
 @end
+typedef struct { float minimum, maximum, preferred; } CAFrameRateRange;
+@interface NSProcessInfo : NSObject
+@end
 @interface NSString (IPFont)
 - (CGSize)sizeWithFont:(UIFont *)f;
 @end

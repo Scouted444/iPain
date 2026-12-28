@@ -52,11 +52,12 @@ fn main() {
     .write_bindings(GlobalGenerator, &mut file)
     .unwrap();
 
-    // Used by iPain for Metal.
+    // Used by iPain for Metal. It works with OpenGL 3.3, what's newer than that
+    // is optional.
     let mut file = File::create(out_dir.join("gl33core.rs")).unwrap();
     Registry::new(
         Api::Gl,
-        (3, 3),
+        (4, 3),
         Profile::Core,
         Fallbacks::None,
         [

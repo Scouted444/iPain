@@ -107,8 +107,22 @@ impl Output<'_> {
         if name == "is_null_texture" {
             return Ok(Ex::new(Ty::BOOL, "false"));
         }
+        if matches!(
+            name,
+            "threadgroup_barrier" | "simdgroup_barrier" | "atomic_thread_fence"
+        ) {
+            // The arguments only say which kind of memory it's about.
+            self.line("memoryBarrier();");
+            if name != "atomic_thread_fence" {
+                self.line("barrier();");
+            }
+            return Ok(Ex::new(Ty::Void, ""));
+        }
         let mut args = Vec::new();
         for argument in arguments {
+            if matches!(argument, Expr::Name(name) if name.contains("memory_order_")) {
+                continue;
+            }
             args.push(self.expr(argument)?);
         }
         if name.starts_with("atomic_") {
@@ -117,11 +131,6 @@ impl Output<'_> {
         match name {
             "discard_fragment" => {
                 self.line("discard;");
-                return Ok(Ex::new(Ty::Void, ""));
-            }
-            "threadgroup_barrier" | "simdgroup_barrier" => {
-                self.line("memoryBarrier();");
-                self.line("barrier();");
                 return Ok(Ex::new(Ty::Void, ""));
             }
             "as_type" | "reinterpret_cast" => {

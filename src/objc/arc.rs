@@ -58,9 +58,18 @@ impl ObjC {
         }
     }
 
-    fn register_weak(&mut self, slot: MutPtr<id>, object: id) {
-        // Objects that aren't tracked (blocks) can't be zeroed.
-        if object != nil && self.objects.contains_key(&object) {
+    fn register_weak(&mut self, slot: MutPtr<id>, object: id, mem: &Mem) {
+        // Blocks can't be zeroed. Swift takes care of its own objects, see
+        // objc_destructInstance.
+        let is_tracked = |objc: &Self| {
+            objc.objects.contains_key(&object) || {
+                let class = ObjC::read_isa(object, mem);
+                objc.get_host_object(class)
+                    .and_then(|class| class.as_any().downcast_ref())
+                    .is_some_and(|class: &ClassHostObject| !class.name.contains("Block"))
+            }
+        };
+        if object != nil && is_tracked(self) {
             self.arc.weak_slots.insert(slot, object);
             self.arc.weak_refs.entry(object).or_default().insert(slot);
         }
@@ -94,11 +103,9 @@ impl ObjC {
     }
 }
 
-/// Called by `-[NSObject release]` once the reference count has hit zero.
-pub fn begin_dealloc(env: &mut Environment, object: id) {
+/// Clear weak references to an object, and release what's associated with it.
+pub(super) fn forget_object(env: &mut Environment, object: id) {
     env.objc.clear_weak_refs(object, &mut env.mem);
-    crate::modern::object_will_dealloc(env, object);
-
     if let Some(associated) = env.objc.arc.associations.remove(&object) {
         for (value, policy) in associated.into_values() {
             if policy != OBJC_ASSOCIATION_ASSIGN {
@@ -106,6 +113,12 @@ pub fn begin_dealloc(env: &mut Environment, object: id) {
             }
         }
     }
+}
+
+/// Called by `-[NSObject release]` once the reference count has hit zero.
+pub fn begin_dealloc(env: &mut Environment, object: id) {
+    crate::modern::object_will_dealloc(env, object);
+    forget_object(env, object);
 
     let destructors = env.objc.destructors_for(object, &env.mem);
     if destructors.is_empty() {
@@ -181,7 +194,7 @@ fn objc_initWeak(env: &mut Environment, slot: MutPtr<id>, object: id) -> id {
     // by a weak variable that was never destroyed (e.g. longjmp).
     env.objc.unregister_weak(slot);
     env.mem.write(slot, object);
-    env.objc.register_weak(slot, object);
+    env.objc.register_weak(slot, object, &env.mem);
     object
 }
 fn objc_storeWeak(env: &mut Environment, slot: MutPtr<id>, object: id) -> id {

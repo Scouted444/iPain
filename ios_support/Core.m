@@ -82,3 +82,20 @@ void *CTFontCopyDefaultCascadeListForLanguages(void *f, void *l) { return R(@[(_
 + (NSArray *)familyNames { return @[@"Arial", @"Courier New", @"Helvetica", @"Helvetica Neue", @"Times New Roman"]; }
 + (NSArray *)fontNamesForFamilyName:(NSString *)n { NSDictionary *d = @{@"Arial": @[@"ArialMT", @"Arial-BoldMT", @"Arial-ItalicMT", @"Arial-BoldItalicMT"], @"Courier New": @[@"CourierNewPSMT", @"CourierNewPS-BoldMT", @"CourierNewPS-ItalicMT", @"CourierNewPS-BoldItalicMT"], @"Helvetica": @[@"Helvetica", @"Helvetica-Bold", @"Helvetica-Oblique", @"Helvetica-BoldOblique"], @"Helvetica Neue": @[@"HelveticaNeue", @"HelveticaNeue-Bold", @"HelveticaNeue-Italic"], @"Times New Roman": @[@"TimesNewRomanPSMT", @"TimesNewRomanPS-BoldMT", @"TimesNewRomanPS-ItalicMT", @"TimesNewRomanPS-BoldItalicMT"]}; return d[n] ?: @[]; }
 @end
+
+// === Swift ===
+
+// The Swift runtime replaces these. The old one gets called for what it doesn't
+// know.
+typedef BOOL (*IPClassHook)(const char *name, Class *out);
+void _ipain_set_class_hook(IPClassHook hook);
+static BOOL noClass(const char *name, Class *out) { return NO; }
+static BOOL noName(Class c, const char **out) { return NO; }
+void objc_setHook_getClass(IPClassHook hook, IPClassHook *old) { static IPClassHook current = noClass; *old = current; current = hook; _ipain_set_class_hook(hook); }
+void objc_setHook_getImageName(BOOL (*hook)(Class, const char **), BOOL (**old)(Class, const char **)) { static BOOL (*current)(Class, const char **) = noName; *old = current; current = hook; }
+// It's important that these are the same as -[NSString hash].
+NSUInteger CFStringHashNSString(NSString *s) { return s.hash; }
+NSUInteger CFStringHashCString(const uint8_t *bytes, NSInteger length) { return [[NSString alloc] initWithBytes:bytes length:length encoding:4].hash; }
+void _ipain_set_class_namer(const char *(*hook)(Class));
+static const char *noNameYet(Class c) { return NULL; }
+void objc_setHook_lazyClassNamer(const char *(*hook)(Class), const char *(**old)(Class)) { *old = noNameYet; _ipain_set_class_namer(hook); }

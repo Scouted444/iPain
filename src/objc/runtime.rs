@@ -13,7 +13,7 @@
 
 use super::classes::InitializationStatus;
 use super::{id, nil, Class, ClassHostObject, ObjC, IMP, SEL};
-use crate::abi::GuestFunction;
+use crate::abi::{CallFromHost, GuestFunction};
 use crate::abi64::LongUInt;
 use crate::dyld::{export_c_func, FunctionExports};
 use crate::mem::{ConstPtr, ConstVoidPtr, GuestUSize, Mem, MutPtr, MutVoidPtr, Ptr};
@@ -37,6 +37,10 @@ pub struct State {
     host_imps: HashMap<usize, GuestFunction>,
     added_ivars: HashMap<Class, Vec<Ivar>>,
     added_protocols: HashMap<Class, Vec<Protocol>>,
+    /// Swift's function for finding classes by name
+    class_hook: Option<GuestFunction>,
+    /// and for naming classes
+    class_namer: Option<GuestFunction>,
 }
 
 const TYPE_UNKNOWN: &[u8] = b"@@:";
@@ -559,7 +563,18 @@ pub(super) fn objc_lookUpClass(env: &mut Environment, name: ConstPtr<u8>) -> Cla
 /// Get a class if it exists.
 pub fn look_up_class(env: &mut Environment, name: &str) -> Class {
     if !ObjC::is_class_available(name) && !env.objc.classes.contains_key(name) {
-        return nil;
+        // Swift can find classes that nobody has used yet.
+        let Some(hook) = env.objc.runtime.class_hook else {
+            return nil;
+        };
+        let name = env.mem.alloc_and_write_cstr(name.as_bytes());
+        let class: MutPtr<Class> = env.mem.alloc_and_write(nil);
+        let found: bool = hook.call_from_host(env, (name, class));
+        let class_ptr = class;
+        let class = env.mem.read(class_ptr);
+        env.mem.free(class_ptr.cast());
+        env.mem.free(name.cast());
+        return if found { class } else { nil };
     }
     let class = env.objc.link_class(name, false, &mut env.mem);
     if is_real_class(env, class) {
@@ -622,6 +637,7 @@ fn objc_allocateClassPair(
             instance_start: parent.instance_size,
             instance_size: parent.instance_size,
             is_initialized: InitializationStatus::NotInitialized,
+            swift_initializer: None,
         };
         let class: Class = env.mem.calloc(64 + extra).cast();
         env.mem.write(class, super::objc_object { isa });
@@ -655,11 +671,43 @@ fn object_setClass(env: &mut Environment, object: id, class: Class) -> Class {
     env.mem.write(object, super::objc_object { isa: class });
     old
 }
-fn class_createInstance(env: &mut Environment, class: Class, _extra: GuestUSize) -> id {
+fn class_createInstance(env: &mut Environment, class: Class, extra: GuestUSize) -> id {
     if class == nil {
         return nil;
     }
-    super::msg![env; class alloc]
+    // This is what `+[NSObject alloc]` does, regardless of any overrides that
+    // the app or Swift have.
+    let selector = env
+        .objc
+        .register_host_selector("allocWithZone:".to_string(), &mut env.mem);
+    let mut last = nil;
+    let mut metaclass = ObjC::read_isa(class, &env.mem);
+    while let Some(object) = class_object(env, metaclass) {
+        if matches!(object.methods.get(&selector), Some(IMP::Host(_))) {
+            break;
+        }
+        last = metaclass;
+        metaclass = object.superclass;
+    }
+    env.objc
+        .borrow_mut::<ClassHostObject>(class)
+        .instance_size += extra;
+    let zone = MutVoidPtr::null();
+    let object: id = if last == nil {
+        super::msg![env; class allocWithZone:zone]
+    } else {
+        let arguments = env.mem.alloc_and_write(super::objc_super {
+            receiver: class,
+            class: last,
+        });
+        let object = super::msg_send_super2(env, (arguments.cast_const(), selector, zone));
+        env.mem.free(arguments.cast());
+        object
+    };
+    env.objc
+        .borrow_mut::<ClassHostObject>(class)
+        .instance_size -= extra;
+    object
 }
 fn object_dispose(env: &mut Environment, object: id) -> id {
     if object != nil {
@@ -667,11 +715,60 @@ fn object_dispose(env: &mut Environment, object: id) -> id {
     }
     nil
 }
+/// Make an object out of some memory that belongs to somebody else.
+fn objc_constructInstance(env: &mut Environment, class: Class, memory: MutPtr<super::objc_object>) -> id {
+    if class != nil && !memory.is_null() {
+        env.mem.write(memory, super::objc_object { isa: class });
+        memory
+    } else {
+        nil
+    }
+}
+/// Get rid of everything that belongs to an object, but not of the object.
+fn objc_destructInstance(env: &mut Environment, object: id) -> MutVoidPtr {
+    if object != nil {
+        super::arc::forget_object(env, object);
+    }
+    object.cast()
+}
+fn _objc_rootAutorelease(env: &mut Environment, object: id) -> id {
+    if object != nil {
+        () = super::msg_class![env; NSAutoreleasePool addObject:object];
+    }
+    object
+}
+fn _ipain_set_class_hook(env: &mut Environment, hook: GuestFunction) {
+    env.objc.runtime.class_hook = Some(hook);
+}
+fn _ipain_set_class_namer(env: &mut Environment, hook: GuestFunction) {
+    env.objc.runtime.class_namer = Some(hook);
+}
+pub(super) fn class_namer(env: &Environment) -> Option<GuestFunction> {
+    env.objc.runtime.class_namer
+}
+/// Swift uses this for finding out about everything it needs to know in a
+/// library or app. The function gets called with the header of each of them.
+fn objc_addLoadImageFunc(env: &mut Environment, function: GuestFunction) {
+    let headers: Vec<u32> = env
+        .bins
+        .iter()
+        .filter_map(|bin| Some(bin.info64.as_ref()?.load_addr))
+        .collect();
+    for header in headers {
+        () = function.call_from_host(env, (ConstVoidPtr::from_bits(header),));
+    }
+}
 fn class_getVersion(_env: &mut Environment, _class: Class) -> i32 {
     0
 }
 
 pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(objc_constructInstance(_, _)),
+    export_c_func!(objc_destructInstance(_)),
+    export_c_func!(_objc_rootAutorelease(_)),
+    export_c_func!(objc_addLoadImageFunc(_)),
+    export_c_func!(_ipain_set_class_hook(_)),
+    export_c_func!(_ipain_set_class_namer(_)),
     export_c_func!(class_getInstanceMethod(_, _)),
     export_c_func!(class_getClassMethod(_, _)),
     export_c_func!(class_addMethod(_, _, _, _)),

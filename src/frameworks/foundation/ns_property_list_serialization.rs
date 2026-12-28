@@ -238,6 +238,7 @@ fn deserialize_plist(
 }
 
 fn serialize_plist(env: &mut Environment, plist: id) -> Value {
+    let plist = crate::modern::foundation::host_copy(env, plist);
     let class: Class = msg![env; plist class];
 
     let dict_class = env.objc.get_known_class("NSDictionary", &mut env.mem);
@@ -262,10 +263,6 @@ fn serialize_plist(env: &mut Environment, plist: id) -> Value {
 
             // only string keys are supported
             assert!(env.objc.class_is_subclass_of(key_class, str_class));
-            assert!(env
-                .objc
-                .get_class_name(key_class)
-                .starts_with("_touchHLE_NS"));
 
             let key_string = ns_string::to_rust_string(env, key);
             let val_plist = serialize_plist(env, val);
