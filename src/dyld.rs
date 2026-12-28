@@ -241,6 +241,15 @@ impl CallFromGuest for ReturnsCGFloat {
     }
 }
 
+/// Wrapper for functions with real `float`s, see [crate::abi64].
+struct TakesFloats(HostFunction);
+impl CallFromGuest for TakesFloats {
+    fn call_from_guest(&self, env: &mut Environment) {
+        env.cpu.takes_floats.set(true);
+        self.0.call_from_guest(env);
+    }
+}
+
 fn encode_a32_svc(imm: u32) -> u32 {
     assert!(imm & 0xff000000 == 0);
     imm | 0xef000000
@@ -1022,6 +1031,8 @@ impl Dyld {
         let svc = idx + Self::SVC_LINKED_FUNCTIONS_BASE;
         let f: HostFunction = if is_64bit() && crate::abi64::function_returns_cgfloat(symbol) {
             Box::leak(Box::new(ReturnsCGFloat(f)))
+        } else if is_64bit() && crate::abi64::function_takes_floats(symbol) {
+            Box::leak(Box::new(TakesFloats(f)))
         } else {
             f
         };

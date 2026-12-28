@@ -81,6 +81,8 @@ fn _ipain_arguments(
             format!("{}={value}", String::from_utf8_lossy(name))
         })
         .collect();
+    let mut all_arguments = vec![path];
+    all_arguments.extend(env.app_args.iter().cloned());
     let mut list = |items: &[String]| -> MutVoidPtr {
         let array: MutPtr<MutPtr<u8>> = env.mem.calloc((items.len() as u32 + 1) * 8).cast();
         for (i, item) in items.iter().enumerate() {
@@ -89,8 +91,8 @@ fn _ipain_arguments(
         }
         array.cast_void()
     };
-    let (arguments, variables) = (list(&[path]), list(&variables));
-    env.mem.write(argc, 1);
+    let (arguments, variables) = (list(&all_arguments), list(&variables));
+    env.mem.write(argc, all_arguments.len() as i32);
     env.mem.write(argv, arguments);
     env.mem.write(envp, variables);
 }

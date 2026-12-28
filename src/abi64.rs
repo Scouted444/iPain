@@ -371,8 +371,9 @@ pub fn widen(layout: Layout, src: &[u8], dst: &mut [u8]) {
 // `double` in 64-bit apps. Luckily, we can mostly get away with not knowing
 // which one it is, because both use the same registers:
 //
-// - When a `float` is put in a register, the unused bits are set to zero. No
-//   sensible `double` looks like that.
+// - When a `float` is put in a register, the unused bits are usually set to
+//   zero. No sensible `double` looks like that. There can be something left
+//   over from calculations with vectors though.
 // - The lower half of a `double` only holds the least significant digits, so we
 //   can replace it with a `float`. If the receiver expects a `float`, it's
 //   exact, and if it expects a `double` it's as precise as a `float` would be.
@@ -515,8 +516,17 @@ pub fn function_returns_cgfloat(symbol: &str) -> bool {
     )
 }
 
+/// C functions where [f32] is always `float`, because `CGFloat` is only used by
+/// a few frameworks.
+pub fn function_takes_floats(symbol: &str) -> bool {
+    !["_CG", "_CA", "_CF", "_CT", "_NS", "_UI", "_ip", "__"]
+        .iter()
+        .any(|prefix| symbol.starts_with(prefix))
+}
+
 /// Reads function arguments in order.
 pub struct ArgReader<'a> {
+    takes_floats: bool,
     cpu: Option<&'a Cpu>,
     mem: &'a Mem,
     next_int: usize,
@@ -526,6 +536,7 @@ pub struct ArgReader<'a> {
 impl<'a> ArgReader<'a> {
     pub fn new(cpu: &'a Cpu, mem: &'a Mem) -> Self {
         ArgReader {
+            takes_floats: cpu.takes_floats.take(),
             cpu: Some(cpu),
             mem,
             next_int: 0,
@@ -536,6 +547,7 @@ impl<'a> ArgReader<'a> {
     /// Variable arguments always live on the stack, unlike for 32-bit apps.
     pub fn for_va_list(mem: &'a Mem, stack: GuestUSize) -> Self {
         ArgReader {
+            takes_floats: false,
             cpu: None,
             mem,
             next_int: 8,
@@ -569,7 +581,12 @@ impl<'a> ArgReader<'a> {
         f64::from_bits(self.float_bits())
     }
     pub fn float(&mut self) -> f32 {
-        float_from_bits(self.float_bits())
+        let bits = self.float_bits();
+        if self.takes_floats {
+            f32::from_bits(bits as u32)
+        } else {
+            float_from_bits(bits)
+        }
     }
     fn float_bits(&mut self) -> u64 {
         if self.next_float < 8 {

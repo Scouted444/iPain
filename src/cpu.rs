@@ -97,6 +97,9 @@ pub struct Cpu {
     /// Copy of the direct memory access pointer used to check it has not
     /// changed. If this is null, direct memory access is not in use.
     direct_memory_access_ptr: *const std::ffi::c_void,
+    /// Whether the [f32] arguments of the host function that's about to be
+    /// called are really `float`, see [crate::abi64].
+    pub takes_floats: std::cell::Cell<bool>,
 }
 
 impl Drop for Cpu {
@@ -181,6 +184,7 @@ impl Cpu {
         Cpu {
             dynarmic_wrapper,
             direct_memory_access_ptr,
+            takes_floats: Default::default(),
         }
     }
 

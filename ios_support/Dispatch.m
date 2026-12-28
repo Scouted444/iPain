@@ -122,3 +122,19 @@ URLSET(User) URLSET(Password) URLSET(Host) URLSET(Path) URLSET(Query) URLSET(Fra
 // === Others ===
 long CFErrorGetCode(void *e) { return ((__bridge NSError *)e).code; } void *CFErrorGetDomain(void *e) { return (__bridge void *)((__bridge NSError *)e).domain; } void *CFErrorCopyUserInfo(void *e) { return CFBridgingRetain([((__bridge NSError *)e).userInfo copy]); }
 NSUInteger NSPageSize(void) { return 16384; } NSUInteger NSRoundUpToMultipleOfPageSize(NSUInteger n) { return (n + 16383) & ~16383ul; } NSUInteger NSRoundDownToMultipleOfPageSize(NSUInteger n) { return n & ~16383ul; } void NSCopyMemoryPages(const void *a, void *b, NSUInteger n) { memmove(b, a, n); }
+
+/// The arguments are packed: each has its kind, its size and the value itself.
+void _os_log_impl(void *d, void *l, uint8_t type, const char *f, const uint8_t *b, uint32_t size) {
+	if (type == 1 || type == 2 || !f) return; int n = size > 1 ? b[1] : 0; b += 2; NSMutableString *s = [NSMutableString string]; NSString *format = [NSString stringWithUTF8String:f]; NSUInteger length = format.length;
+	for (NSUInteger i = 0; i < length;) {
+		unsigned short c = [format characterAtIndex:i++]; if (c != '%') { [s appendString:[NSString stringWithCharacters:&c length:1]]; continue; } if (i < length && [format characterAtIndex:i] == '%') { [s appendString:@"%"]; i++; continue; }
+		char spec[24] = "%"; int k = 1; unsigned short e = 0;
+		while (i < length) { e = [format characterAtIndex:i++]; if (e == '{') { while (i < length && [format characterAtIndex:i++] != '}'); continue; } if ((e | 32) >= 'a' && (e | 32) <= 'z' && e != 'l' && e != 'h' && e != 'z' && e != 'q' && e != 'j' && e != 't') break; if (e == '@') break; if (e != 'l' && e != 'h' && e != 'z' && e != 'q' && e != 'j' && e != 't' && k < 16) spec[k++] = e; }
+		int precision = -1; long value = 0; int kind = -1, bytes = 0; while (n-- > 0) { kind = b[0] >> 4; bytes = b[1]; value = 0; __builtin_memcpy(&value, b + 2, bytes < 8 ? bytes : 8); b += 2 + bytes; if (kind != 1) break; precision = (int)value; }
+		if (kind == 4 || e == '@') { [s appendString:value ? [(__bridge id)(void *)value description] : @"(null)"]; continue; }
+		if (kind == 2 || e == 's') { NSString *x = value ? [NSString stringWithUTF8String:(const char *)value] : @"(null)"; if (precision >= 0 && precision < x.length) x = [x substringWithRange:NSMakeRange(0, precision)]; [s appendString:x ?: @"?"]; continue; }
+		if (e == 'e' || e == 'f' || e == 'g' || e == 'E' || e == 'F' || e == 'G') { spec[k++] = e; double x; __builtin_memcpy(&x, &value, 8); [s appendString:[NSString stringWithFormat:[NSString stringWithUTF8String:spec], x]]; continue; }
+		if (bytes == 4 && (e == 'd' || e == 'i')) value = (int)value; if (e != 'c' && e != 'p') spec[k++] = 'l'; spec[k++] = e; [s appendString:[NSString stringWithFormat:[NSString stringWithUTF8String:spec], value]];
+	}
+	NSLog(@"%@", s);
+}

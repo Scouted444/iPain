@@ -164,3 +164,8 @@ NAME(ForegroundColor, "NSColor") NAME(BackgroundColor, "NSBackgroundColor") NAME
 @end
 @implementation NSShadow
 @end
+@interface NSProcessInfo : NSObject
+@end
+@implementation NSProcessInfo (IPArguments)
+- (NSArray *)arguments { extern int *_NSGetArgc(void); extern char ***_NSGetArgv(void); NSMutableArray *a = [NSMutableArray array]; for (int i = 0; i < *_NSGetArgc(); i++) [a addObject:[NSString stringWithUTF8String:(*_NSGetArgv())[i]]]; return a; }
+@end

@@ -135,9 +135,10 @@ pub fn main_arguments_64(
             items.push(Ptr::from_bits(item));
         }
         let count = items.len() as GuestUSize;
-        let array: MutPtr<MutPtr<u8>> = env.mem.calloc((count + 1) * 8).cast();
+        let array: MutPtr<u64> = env.mem.calloc((count + 1) * 8).cast();
         for (i, item) in items.into_iter().enumerate() {
-            env.mem.write(array + i as GuestUSize, item);
+            let address = crate::abi64::guest_address(item.to_bits());
+            env.mem.write(array + i as GuestUSize, address);
         }
         *list = array.cast_void().cast_const();
     }
