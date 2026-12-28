@@ -37,7 +37,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: swiftui, path: out }
   tests:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[all]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tests]')
     runs-on: macos-15
     timeout-minutes: 30
     steps:

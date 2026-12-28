@@ -27,6 +27,7 @@ final class ViewController: UIViewController {
         var d: [String: Int] = [:]; for w in "a b a c b a".split(separator: " ") { d[String(w), default: 0] += 1 }
         print(d.sorted { $0.key < $1.key })
         do { print(try check(2)); print(try check(9)) } catch { print("caught \(error)") }
+        runChecks()
         window = UIWindow(frame: UIScreen.main.bounds); window?.rootViewController = ViewController(); window?.makeKeyAndVisible()
         return true
     }
