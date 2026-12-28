@@ -113,7 +113,7 @@ NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription", *const NS
 void *dlopen(const char *, int); struct IPDlInfo { const char *file; void *base; const char *name; void *address; }; int dladdr(const void *, struct IPDlInfo *); int _ipain_image_loaded(const char *);
 @implementation NSBundle (Loading)
 - (BOOL)isLoaded { return self == [NSBundle mainBundle] || [[self bundlePath] hasPrefix:@"/System/"] || _ipain_image_loaded([self executablePath].UTF8String); }
-- (BOOL)loadAndReturnError:(NSError **)e { if ([self isLoaded]) return YES; NSString *p = [self executablePath]; if (p && dlopen(p.UTF8String, 2)) return YES; if (e) *e = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4 userInfo:nil]; return NO; }
+- (BOOL)loadAndReturnError:(NSError **)e { if ([self isLoaded]) return YES; NSString *p = [self executablePath]; if (p && dlopen(p.UTF8String, 2)) { [[NSNotificationCenter defaultCenter] postNotificationName:@"NSBundleDidLoadNotification" object:self]; return YES; } if (e) *e = [NSError errorWithDomain:@"NSCocoaErrorDomain" code:4 userInfo:nil]; return NO; }
 - (BOOL)load { return [self loadAndReturnError:NULL]; } - (BOOL)preflightAndReturnError:(NSError **)e { return YES; } - (BOOL)unload { return NO; }
 - (Class)principalClass { if (![self load]) return Nil; NSString *n = [self objectForInfoDictionaryKey:@"NSPrincipalClass"]; return n ? NSClassFromString(n) : Nil; }
 - (Class)classNamed:(NSString *)n { return [self load] ? NSClassFromString(n) : Nil; }

@@ -18,7 +18,7 @@
 //! classes that are both (considering Objective-C's support for inheritance,
 //! categories and dynamic class editing).
 
-use crate::dyld::{export_c_func, ConstantExports, FunctionExports, HostConstant, HostDylib};
+use crate::dyld::{export_c_func, export_c_func_aliased, ConstantExports, FunctionExports, HostConstant, HostDylib};
 use crate::objc::messages::ThreadInitializer;
 use crate::MutexId;
 use std::collections::HashMap;
@@ -52,7 +52,7 @@ use classes::{
     class_replaceMethod, objc_getClass, objc_readClassPair, _objc_realizeClassFromSwift, ClassHostObject, FakeClass, UnimplementedClass,
 };
 pub(crate) use messages::objc_msgSend;
-use messages::{objc_msgSendSuper2, objc_msgSend_stret, MsgSendSignature, MsgSendSuperSignature};
+use messages::{app_msgSend, app_msgSendSuper, app_msgSendSuper2, app_msgSend_stret, MsgSendSignature, MsgSendSuperSignature};
 use methods::method_list_t;
 use objects::{objc_object, object_getClass, HostObjectEntry};
 use properties::{ivar_list_t, objc_copyStruct, objc_getProperty, objc_setProperty};
@@ -80,6 +80,9 @@ pub struct ObjC {
     /// Look at the `isa` to get the metaclass for a class.
     classes: HashMap<String, Class>,
 
+    /// Categories of classes that aren't registered yet.
+    pending_categories: HashMap<Class, Vec<crate::mem::ConstVoidPtr>>,
+
     /// Mutexes used in @synchronized blocks (objc_sync_enter/exit).
     sync_mutexes: HashMap<id, MutexId>,
 
@@ -90,6 +93,8 @@ pub struct ObjC {
     /// Type information isn't part of the `objc_msgSend` ABI, so an alternative
     /// channel is needed.
     message_type_info: Option<(std::any::TypeId, &'static str)>,
+    /// Whether the message that's about to be sent comes from the app itself.
+    message_from_app: bool,
 
     /// ARC state (weak references etc).
     arc: arc::State,
@@ -104,9 +109,11 @@ impl ObjC {
             selectors: HashMap::new(),
             objects: HashMap::new(),
             classes: HashMap::new(),
+            pending_categories: HashMap::new(),
             sync_mutexes: HashMap::new(),
             initializer_threads: HashMap::new(),
             message_type_info: None,
+            message_from_app: false,
             arc: Default::default(),
             runtime: Default::default(),
             class_name_cstrs: HashMap::new(),
@@ -138,9 +145,10 @@ const FUNCTIONS: FunctionExports = &[
     export_c_func!(class_replaceMethod(_, _, _, _)),
     export_c_func!(objc_readClassPair(_, _)),
     export_c_func!(_objc_realizeClassFromSwift(_, _)),
-    export_c_func!(objc_msgSend(_, _)),
-    export_c_func!(objc_msgSend_stret(_, _, _)),
-    export_c_func!(objc_msgSendSuper2(_, _)),
+    export_c_func_aliased!("objc_msgSend", app_msgSend(_, _)),
+    export_c_func_aliased!("objc_msgSend_stret", app_msgSend_stret(_, _, _)),
+    export_c_func_aliased!("objc_msgSendSuper", app_msgSendSuper(_, _)),
+    export_c_func_aliased!("objc_msgSendSuper2", app_msgSendSuper2(_, _)),
     export_c_func!(objc_getClass(_)),
     export_c_func!(objc_getProperty(_, _, _, _)),
     export_c_func!(objc_setProperty(_, _, _, _, _, _)),

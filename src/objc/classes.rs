@@ -486,6 +486,12 @@ fn substitute_classes(
     let class_rw_t { name, .. } = mem.read(class_data(data));
     let name = mem.cstr_at_utf8(name).unwrap();
 
+    // 64-bit apps are from a time when these prefixes are used by other things
+    // too, and when the parts of such an SDK expect each other to work.
+    if is_64bit() {
+        return None;
+    }
+
     // Currently the only thing we try to substitute: classes that seem to be
     // from various third-party advertising or social network SDKs.
     // Naturally it makes a lot of use of UIKit and networking in ways we
@@ -872,6 +878,9 @@ impl ObjC {
         self.reconcile_ivars(class, mem);
         let name = self.get_class_name(class).to_string();
         self.classes.entry(name).or_insert(class);
+        for category in self.pending_categories.remove(&class).unwrap_or_default() {
+            self.register_category(category.cast(), mem);
+        }
     }
 
     fn need_ivar_reconciliation(&mut self, class: Class) -> (bool, u32) {
@@ -992,66 +1001,82 @@ impl ObjC {
         assert!(list.size % ptr_size() == 0);
         let base: ConstPtr<ConstPtr<category_t>> = Ptr::from_bits(list.addr);
         for i in 0..(list.size / ptr_size()) {
-            let cat_ptr = mem.read(base + i);
-            let data = mem.read(cat_ptr);
+            self.register_category(mem.read(base + i), mem);
+        }
+    }
 
-            let name = mem.cstr_at_utf8(data.name).unwrap();
-            let class = data.class;
-            let metaclass = Self::read_isa(class, mem);
-            if is_64bit() {
-                super::runtime::add_category_protocols(self, mem, class, data.protocols);
+    fn register_category(&mut self, cat_ptr: ConstPtr<category_t>, mem: &mut Mem) {
+        let data = mem.read(cat_ptr);
+
+        let name = mem.cstr_at_utf8(data.name).unwrap();
+        let class = data.class;
+        if class == nil {
+            // It's from a newer iOS or from a framework that we don't have, and
+            // the app is prepared for that.
+            return;
+        }
+        if self.get_host_object(class).is_none() {
+            // Swift only registers some classes once they are used.
+            self.pending_categories
+                .entry(class)
+                .or_default()
+                .push(cat_ptr.cast());
+            return;
+        }
+        let metaclass = Self::read_isa(class, mem);
+        if is_64bit() {
+            super::runtime::add_category_protocols(self, mem, class, data.protocols);
+        }
+
+        for (class, methods) in [
+            (class, data.instance_methods),
+            (metaclass, data.class_methods),
+        ] {
+            if methods.is_null() {
+                continue;
             }
 
-            for (class, methods) in [
-                (class, data.instance_methods),
-                (metaclass, data.class_methods),
-            ] {
-                if methods.is_null() {
-                    continue;
-                }
-
-                let any = self.get_host_object(class).unwrap().as_any();
-                if any.is::<FakeClass>() || any.is::<UnimplementedClass>() {
-                    continue;
-                }
-
-                // Horrible workaround to avoid double-borrowing self:
-                // temporarily replace the class object.
-                let mut host_obj = std::mem::replace(
-                    self.borrow_mut::<ClassHostObject>(class),
-                    ClassHostObject {
-                        name: Default::default(),
-                        is_metaclass: Default::default(),
-                        superclass: nil,
-                        methods: Default::default(),
-                        guest_method_signatures: Default::default(),
-                        instance_start: Default::default(),
-                        instance_size: Default::default(),
-                        ivars: Default::default(),
-                        is_initialized: InitializationStatus::NotInitialized,
-                        swift_initializer: None,
-                    },
-                );
-                log_dbg!(
-                    "Adding {} methods from guest app category \"{}\" {:?} to {} \"{}\" {:?}",
-                    if host_obj.is_metaclass {
-                        "class"
-                    } else {
-                        "instance"
-                    },
-                    name,
-                    cat_ptr,
-                    if host_obj.is_metaclass {
-                        "metaclass"
-                    } else {
-                        "class"
-                    },
-                    host_obj.name,
-                    class,
-                );
-                host_obj.add_methods_from_bin(methods, mem, self);
-                *self.borrow_mut::<ClassHostObject>(class) = host_obj;
+            let any = self.get_host_object(class).unwrap().as_any();
+            if any.is::<FakeClass>() || any.is::<UnimplementedClass>() {
+                continue;
             }
+
+            // Horrible workaround to avoid double-borrowing self:
+            // temporarily replace the class object.
+            let mut host_obj = std::mem::replace(
+                self.borrow_mut::<ClassHostObject>(class),
+                ClassHostObject {
+                    name: Default::default(),
+                    is_metaclass: Default::default(),
+                    superclass: nil,
+                    methods: Default::default(),
+                    guest_method_signatures: Default::default(),
+                    instance_start: Default::default(),
+                    instance_size: Default::default(),
+                    ivars: Default::default(),
+                    is_initialized: InitializationStatus::NotInitialized,
+                    swift_initializer: None,
+                },
+            );
+            log_dbg!(
+                "Adding {} methods from guest app category \"{}\" {:?} to {} \"{}\" {:?}",
+                if host_obj.is_metaclass {
+                    "class"
+                } else {
+                    "instance"
+                },
+                name,
+                cat_ptr,
+                if host_obj.is_metaclass {
+                    "metaclass"
+                } else {
+                    "class"
+                },
+                host_obj.name,
+                class,
+            );
+            host_obj.add_methods_from_bin(methods, mem, self);
+            *self.borrow_mut::<ClassHostObject>(class) = host_obj;
         }
     }
 

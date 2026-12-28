@@ -376,7 +376,10 @@ fn load_64bit_app(
     embedded.sort();
 
     let mut dylibs: Vec<mach_o::MachO> = Vec::new();
-    let mut queue: Vec<String> = executable.dynamic_libraries.clone();
+    // Exceptions need this one, also those of apps that don't use C++. On iOS,
+    // the Objective-C runtime depends on it.
+    let mut queue: Vec<String> = vec!["/usr/lib/libc++.1.dylib".to_string()];
+    queue.extend(executable.dynamic_libraries.iter().cloned());
     let mut seen = HashSet::new();
     let mut deferred = false;
     loop {

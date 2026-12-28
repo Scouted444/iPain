@@ -22,6 +22,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 // and even that one is _not_ toll-free bridged, see NSUUID docs),
 // but the callers of CFUUIDCreate() are expected to call CFRelease() on them.
 @implementation _touchHLE_CFUUID: NSObject
+
+- (crate::objc::id)description {
+    let string = CFUUIDCreateString(env, crate::mem::Ptr::null(), this);
+    crate::objc::autorelease(env, string)
+}
 @end
 
 };

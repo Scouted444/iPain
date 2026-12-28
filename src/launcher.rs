@@ -179,6 +179,22 @@ fn draw_initial(canvas: &mut Canvas, fonts: &Fonts, name: &str, (x, y): (f32, f3
     }
 }
 
+/// Text about missing things, with the names of the first few
+fn list_missing(missing: &[String], shown: usize) -> String {
+    let more = missing.len() - shown;
+    if shown == 0 {
+        let things = if more == 1 { "thing" } else { "things" };
+        return format!("iPain doesn't have {more} {things} it asked for. The log has a list.");
+    }
+    let mut text = format!("iPain doesn't have:\n{}", missing[..shown].join("\n"));
+    match more {
+        0 => (),
+        1 => text.push_str("\n(1 more is in the log)"),
+        more => text.push_str(&format!("\n({more} more are in the log)")),
+    }
+    text
+}
+
 /// The home screen without apps: iPain's icon has round squares on blue, and
 /// so does this, but large and faint.
 fn draw_home(canvas: &mut Canvas) {
@@ -864,29 +880,32 @@ impl Library {
             last_run.and_then(|last_run| Some((last_run.crash.clone()?, last_run)))
         {
             let missing = last_run.readable_missing();
-            let mut texts = vec![crash];
-            if !missing.is_empty() {
-                let shown = missing.len().min(4);
-                let mut text = format!("iPain doesn't have:\n{}", missing[..shown].join("\n"));
-                match missing.len() - shown {
-                    0 => (),
-                    1 => text.push_str("\n(1 more is in the log)"),
-                    more => text.push_str(&format!("\n({more} more are in the log)")),
-                }
-                texts.push(text);
-            }
             let title = "Why it stopped last time";
             if y + line_height * 3.0 + 30.0 < bottom {
                 let at = (x + 4.0, y);
                 y += self.sheet_text(canvas, (13.5, true), title, at, inner, (SHEET_TEXT, 1)) + 7.0;
-                for text in texts {
+                for is_list in [false, true] {
                     let font = &self.fonts.regular;
                     let space = ((bottom - y - 18.0) / line_height).max(0.0) as usize;
+                    let most = space as f32 * line_height + 1.0;
+                    let measure =
+                        |text: &str| canvas.measure(font, 12.5 * size, text, inner - 24.0).1;
+                    let text = if is_list {
+                        // As many as there's space for
+                        let lists = (0..=missing.len().min(8))
+                            .rev()
+                            .map(|n| list_missing(&missing, n));
+                        match lists.into_iter().find(|text| measure(text) <= most) {
+                            Some(text) if !missing.is_empty() => text,
+                            _ => break,
+                        }
+                    } else {
+                        crash.clone()
+                    };
                     if space == 0 {
                         break;
                     }
-                    let needed = canvas.measure(font, 12.5 * size, &text, inner - 24.0).1;
-                    let used = needed.min(space as f32 * line_height);
+                    let used = measure(&text).min(space as f32 * line_height);
                     self.group(canvas, Rect::new(x, y, inner, used + 18.0));
                     let (at, width) = ((x + 12.0, y + 9.0), inner - 24.0);
                     canvas.text(font, 12.5 * size, &text, at, width, false, TEXT, space);

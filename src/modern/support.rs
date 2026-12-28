@@ -249,9 +249,21 @@ fn empty_dictionary(env: &mut Environment) -> crate::mem::ConstVoidPtr {
     env.mem.alloc_and_write(dictionary).cast().cast_const()
 }
 
+/// The same objects, for code that refers to them directly.
+fn empty_array_object(env: &mut Environment) -> crate::mem::ConstVoidPtr {
+    let array: id = crate::objc::msg_class![env; NSArray new];
+    array.cast().cast_const()
+}
+fn empty_dictionary_object(env: &mut Environment) -> crate::mem::ConstVoidPtr {
+    let dictionary: id = crate::objc::msg_class![env; NSDictionary new];
+    dictionary.cast().cast_const()
+}
+
 pub const CONSTANTS: ConstantExports = &[
     ("___NSArray0__", HostConstant::Custom(empty_array)),
     ("___NSDictionary0__", HostConstant::Custom(empty_dictionary)),
+    ("___NSArray0__struct", HostConstant::Custom(empty_array_object)),
+    ("___NSDictionary0__struct", HostConstant::Custom(empty_dictionary_object)),
     ("___stack_chk_guard", HostConstant::Custom(zeroes)),
     // Only ever called while unwinding, which isn't supported.
     ("___objc_personality_v0", HostConstant::Custom(zeroes)),

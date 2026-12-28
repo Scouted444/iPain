@@ -387,6 +387,12 @@ fn CFStringUppercase(env: &mut Environment, string: CFStringRef, _locale: CFLoca
     msg![env; string setString:uppercase]
 }
 
+fn CFStringLowercase(env: &mut Environment, string: CFStringRef, _locale: CFLocaleRef) {
+    // TODO: account for locale
+    let lowercase: id = msg![env; string lowercaseString];
+    msg![env; string setString:lowercase]
+}
+
 type ConstStr255Param = ConstPtr<u8>;
 type StringPtr = MutPtr<u8>;
 
@@ -475,6 +481,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(CFStringFind(_, _, _)),
     export_c_func!(CFStringHasSuffix(_, _)),
     export_c_func!(CFStringUppercase(_, _)),
+    export_c_func!(CFStringLowercase(_, _)),
     export_c_func!(CFStringCreateWithPascalString(_, _, _)),
     export_c_func!(CFStringGetPascalString(_, _, _, _)),
     export_c_func!(CFStringNormalize(_, _)),

@@ -206,7 +206,7 @@ fn objc_msgSend_inner(
     env: &mut Environment,
     receiver: id,
     selector: SEL,
-    super2: Option<Class>,
+    super2: Option<(Class, bool)>,
     tolerate_type_mismatch: bool,
     skip_initialize: bool,
 ) {
@@ -216,6 +216,7 @@ fn objc_msgSend_inner(
         receiver
     );
     let message_type_info = env.objc.message_type_info.take();
+    let from_app = std::mem::take(&mut env.objc.message_from_app);
 
     if receiver == nil {
         // https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html#//apple_ref/doc/uid/TP30001163-CH11-SW7
@@ -224,7 +225,10 @@ fn objc_msgSend_inner(
         return;
     }
 
-    let orig_class = super2.unwrap_or_else(|| ObjC::read_isa(receiver, &env.mem));
+    let orig_class = match super2 {
+        Some((class, _)) => class,
+        None => ObjC::read_isa(receiver, &env.mem),
+    };
     if orig_class == nil && is_64bit() {
         // Not an object, but there's no need to stop because of that.
         crate::modern::report_missing(format!(
@@ -252,6 +256,7 @@ fn objc_msgSend_inner(
                 env.cpu.restore_arguments(regs);
                 if target != nil {
                     env.cpu.x_mut()[0] = guest_address(target.to_bits());
+                    env.objc.message_from_app = from_app;
                     objc_msgSend_inner(env, target, selector, None, tolerate_type_mismatch, true);
                     return;
                 }
@@ -291,7 +296,7 @@ fn objc_msgSend_inner(
         {
             // Skip method lookup on first iteration if this is the super-call
             // variant of objc_msgSend (look up the superclass first)
-            if super2.is_some() && class == orig_class {
+            if super2.is_some_and(|(_, skip)| skip) && class == orig_class {
                 class = superclass;
                 continue;
             }
@@ -340,7 +345,14 @@ Type mismatch when sending message {} to {:?}!
                                 crate::abi64::fix_float_arguments(&mut env.cpu, types);
                             }
                         }
-                        guest_imp.call_without_pushing_stack_frame(env)
+                        if from_app {
+                            // Continue there, as if the app had called it. This
+                            // lets exceptions pass, and long chains of calls
+                            // don't need much of the host's stack.
+                            env.cpu.branch(guest_imp);
+                        } else {
+                            guest_imp.call_without_pushing_stack_frame(env)
+                        }
                     }
                 }
                 return;
@@ -451,7 +463,7 @@ pub(crate) fn _touchHLE_objc_msgSend_stret_tolerant(
 /// `objc_msgSendSuper2` and [msg_send_super2].
 pub struct objc_super {
     pub receiver: id,
-    /// If this is used with `objc_msgSendSuper` (not implemented here, TODO),
+    /// If this is used with `objc_msgSendSuper`,
     /// this is a pointer to the superclass to look up the method on.
     /// If this is used with `objc_msgSendSuper2`, this is a pointer to a class
     /// and the superclass will be looked up from it.
@@ -485,10 +497,52 @@ pub(super) fn objc_msgSendSuper2(
         env,
         receiver,
         selector,
-        /* super2: */ Some(class),
+        /* super2: */ Some((class, true)),
         /* tolerate_type_mismatch: */ false,
         /* skip_initialize: */ false,
     )
+}
+
+/// Older variant of [objc_msgSendSuper2]. The class is the superclass itself.
+/// Compilers don't use it anymore, but apps that make classes at run-time do.
+#[allow(non_snake_case)]
+pub(super) fn objc_msgSendSuper(
+    env: &mut Environment,
+    super_ptr: ConstPtr<objc_super>,
+    selector: SEL,
+) {
+    let objc_super { receiver, class } = env.mem.read(super_ptr);
+    if is_64bit() {
+        env.cpu.x_mut()[0] = guest_address(receiver.to_bits());
+    } else {
+        crate::abi::write_next_arg(&mut 0, env.cpu.regs_mut(), &mut env.mem, receiver);
+    }
+    objc_msgSend_inner(
+        env,
+        receiver,
+        selector,
+        /* super2: */ Some((class, false)),
+        /* tolerate_type_mismatch: */ true,
+        /* skip_initialize: */ false,
+    )
+}
+
+// What apps call. Host code uses the functions above, because it needs them to
+// return once the method has.
+macro_rules! for_apps {
+    ($($name:ident = $function:ident($($argument:ident: $type:ty),*);)*) => {
+        $(#[allow(non_snake_case)]
+        pub(super) fn $name(env: &mut Environment, $($argument: $type),*) {
+            env.objc.message_from_app = is_64bit();
+            $function(env, $($argument),*)
+        })*
+    };
+}
+for_apps! {
+    app_msgSend = objc_msgSend(receiver: id, selector: SEL);
+    app_msgSend_stret = objc_msgSend_stret(stret: MutVoidPtr, receiver: id, selector: SEL);
+    app_msgSendSuper = objc_msgSendSuper(super_ptr: ConstPtr<objc_super>, selector: SEL);
+    app_msgSendSuper2 = objc_msgSendSuper2(super_ptr: ConstPtr<objc_super>, selector: SEL);
 }
 
 /// Trait that assists with type-checking of [msg_send]'s arguments.
