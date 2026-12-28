@@ -22,7 +22,6 @@ What doesn't
 ------------
 - Apps with a SwiftUI interface.
 - Apps straight from the App Store, because those are encrypted.
-- Copies that were changed with tools for jailbroken iPhones.
 - Apple Arcade, Game Center, purchases, and videos.
 - Storyboards and many other things. After running an app,
   iPain lists what it was missing.

@@ -10,6 +10,17 @@ use crate::image::Image;
 
 pub type Color = (u8, u8, u8);
 
+/// A color between two others
+pub fn mix(from: Color, to: Color, amount: f32) -> Color {
+    let channel =
+        |from: u8, to: u8| (f32::from(from) + (f32::from(to) - f32::from(from)) * amount) as u8;
+    (
+        channel(from.0, to.0),
+        channel(from.1, to.1),
+        channel(from.2, to.2),
+    )
+}
+
 /// Position and size, before scaling for the display
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Rect {
@@ -81,6 +92,27 @@ impl Picture {
         let (width, height) = (width as usize, height as usize);
         let source = image.pixels();
         let mut pixels = Vec::with_capacity(size * size);
+        if size > width || size > height {
+            // There are no areas to average, so blend the nearest four pixels.
+            let place = |i: usize, length: usize| {
+                let place = (i as f32 + 0.5) * length as f32 / size as f32 - 0.5;
+                let place = place.clamp(0.0, (length - 1) as f32);
+                let first = place as usize;
+                (first, (first + 1).min(length - 1), place.fract())
+            };
+            for y in 0..size {
+                let (top, bottom, down) = place(y, height);
+                for x in 0..size {
+                    let (left, right, across) = place(x, width);
+                    pixels.push(std::array::from_fn(|channel| {
+                        let at = |x, y| f32::from(source[(y * width + x) * 4 + channel]);
+                        let row = |y| at(left, y) + (at(right, y) - at(left, y)) * across;
+                        (row(top) + (row(bottom) - row(top)) * down).round() as u8
+                    }));
+                }
+            }
+            return Picture { size, pixels };
+        }
         for y in 0..size {
             for x in 0..size {
                 let columns = x * width / size..((x + 1) * width).div_ceil(size).max(1);
@@ -107,6 +139,8 @@ pub struct Canvas {
     pub height: usize,
     /// Pixels per unit
     pub scale: f32,
+    /// How strong text is, for shadows
+    pub text_strength: f32,
     /// Blue, green, red and an unused byte
     pub pixels: Vec<u8>,
 }
@@ -116,6 +150,7 @@ impl Canvas {
             width,
             height,
             scale,
+            text_strength: 1.0,
             pixels: vec![255; width * height * 4],
         }
     }
@@ -143,13 +178,19 @@ impl Canvas {
     }
     /// Fill a rectangle with round corners.
     pub fn fill_round(&mut self, rect: Rect, radius: f32, color: Color, alpha: f32) {
+        self.gradient(rect, radius, color, color, alpha);
+    }
+    /// Fill a rectangle with round corners, from one color at the top to
+    /// another one at the bottom.
+    pub fn gradient(&mut self, rect: Rect, radius: f32, from: Color, to: Color, alpha: f32) {
         let scale = self.scale;
         // Straight edges should be sharp.
         let (x0, y0) = ((rect.x * scale).round(), (rect.y * scale).round());
         let x1 = ((rect.x + rect.width) * scale).round();
         let y1 = ((rect.y + rect.height) * scale).round();
-        let radius = radius * scale;
+        let radius = (radius * scale).min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
         for y in y0.max(0.0) as i32..y1.min(self.height as f32) as i32 {
+            let color = mix(from, to, (y as f32 + 0.5 - y0) / (y1 - y0));
             for x in x0.max(0.0) as i32..x1.min(self.width as f32) as i32 {
                 let mut coverage = 1.0;
                 if radius > 0.0 {
@@ -164,11 +205,38 @@ impl Canvas {
             }
         }
     }
-    /// A filled rectangle with a border that's one pixel wide
+    /// A filled rectangle with a border that's as thin as possible
     pub fn bordered(&mut self, rect: Rect, radius: f32, fill: Color, border: Color) {
         self.fill_round(rect, radius, border, 1.0);
-        let line = self.scale.round().max(1.0) / self.scale;
+        let line = self.hairline();
         self.fill_round(rect.inset(line), radius - line, fill, 1.0);
+    }
+    /// The thinnest line that's still sharp
+    pub fn hairline(&self) -> f32 {
+        self.scale.round().max(1.0) / self.scale
+    }
+    /// A soft shadow (or glow) around a rectangle with round corners
+    pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: Color, alpha: f32) {
+        let scale = self.scale;
+        let (half_x, half_y) = (rect.width * scale / 2.0, rect.height * scale / 2.0);
+        let (center_x, center_y) = (rect.x * scale + half_x, rect.y * scale + half_y);
+        let (radius, blur) = (radius * scale, blur * scale);
+        let rows = (center_y - half_y - blur) as i32..=(center_y + half_y + blur) as i32;
+        for y in rows {
+            for x in (center_x - half_x - blur) as i32..=(center_x + half_x + blur) as i32 {
+                let dx = (x as f32 + 0.5 - center_x).abs() - half_x + radius;
+                let dy = (y as f32 + 0.5 - center_y).abs() - half_y + radius;
+                let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
+                let distance = outside + dx.max(dy).min(0.0) - radius;
+                let strength = (0.5 - distance / (blur * 2.0)).clamp(0.0, 1.0);
+                self.blend(
+                    x,
+                    y,
+                    color,
+                    strength * strength * (3.0 - 2.0 * strength) * alpha,
+                );
+            }
+        }
     }
 
     pub fn picture(&mut self, picture: &Picture, x: f32, y: f32, alpha: f32) {
@@ -190,6 +258,13 @@ impl Canvas {
         }
     }
 
+    /// Width and height that text needs in a certain width
+    pub fn measure(&self, font: &Font, size: f32, text: &str, width: f32) -> (f32, f32) {
+        let wrap = Some((width * self.scale, WrapMode::Word));
+        let (width, height) = font.calculate_text_size(size * self.scale, text, wrap);
+        (width / self.scale, height / self.scale)
+    }
+
     /// Draw text in at most `max_lines` lines. Returns how much vertical space
     /// it needs.
     #[allow(clippy::too_many_arguments)]
@@ -204,7 +279,7 @@ impl Canvas {
         color: Color,
         max_lines: usize,
     ) -> f32 {
-        let scale = self.scale;
+        let (scale, strength) = (self.scale, self.text_strength);
         let size = size * scale;
         let wrap = Some((width * scale, WrapMode::Word));
         // Shorten it if necessary.
@@ -252,7 +327,7 @@ impl Canvas {
                                 top as i32 + row,
                                 color,
                                 // Makes thin text a bit easier to read.
-                                coverage.min(1.0).powf(0.8),
+                                coverage.min(1.0).powf(0.8) * strength,
                             );
                         }
                     }

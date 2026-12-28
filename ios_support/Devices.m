@@ -18,7 +18,11 @@ extern NSString *const NSLocalizedDescriptionKey;
 @end
 
 // === Device ===
+typedef struct { NSInteger majorVersion, minorVersion, patchVersion; } NSOperatingSystemVersion;
 @implementation NSProcessInfo (IPMore)
+- (NSOperatingSystemVersion)operatingSystemVersion { NSArray *p = [[UIDevice currentDevice].systemVersion componentsSeparatedByString:@"."]; NSInteger n[3] = {0}; for (NSUInteger i = 0; i < 3 && i < p.count; i++) n[i] = [p[i] integerValue]; return (NSOperatingSystemVersion){n[0], n[1], n[2]}; }
+- (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)v { NSOperatingSystemVersion o = [self operatingSystemVersion]; if (o.majorVersion != v.majorVersion) return o.majorVersion > v.majorVersion; if (o.minorVersion != v.minorVersion) return o.minorVersion > v.minorVersion; return o.patchVersion >= v.patchVersion; }
+- (NSString *)operatingSystemVersionString { return [@"Version " stringByAppendingString:[UIDevice currentDevice].systemVersion]; }
 - (NSInteger)thermalState { return 0; } - (BOOL)isLowPowerModeEnabled { return NO; } - (BOOL)isiOSAppOnMac { return NO; } - (BOOL)isMacCatalystApp { return NO; }
 @end
 @implementation CADisplayLink (IPMore)

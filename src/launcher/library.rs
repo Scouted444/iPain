@@ -62,11 +62,6 @@ fn judge(facts: &Facts) -> (Verdict, String) {
         )
     } else if !facts.architectures.arm32 && !facts.architectures.arm64 {
         (Verdict::Bad, "There's no code for an iPhone in this app.")
-    } else if uses("CydiaSubstrate") || uses("libsubstrate") {
-        (
-            Verdict::Bad,
-            "This copy was changed with a tool for jailbroken iPhones, which iPain doesn't support. It needs the app as its developer made it.",
-        )
     } else if uses("UnityFramework") {
         (
             Verdict::Doubtful,
@@ -287,6 +282,29 @@ pub struct LastRun {
     /// Things the app wanted that iPain doesn't have
     pub missing: Vec<String>,
 }
+impl LastRun {
+    /// The missing things that have a name that people can read. The others are
+    /// optional, or have an encoded name. The log has all of them.
+    pub fn readable_missing(&self) -> Vec<String> {
+        let mut res: Vec<String> = Vec::new();
+        for missing in &self.missing {
+            if missing.starts_with("optional ") {
+                continue;
+            }
+            let name = missing
+                .split_once(' ')
+                .map_or(missing.as_str(), |(_, name)| name);
+            let is_encoded = ["$s", "_$s", "$S", "_$S", "_Z", "__Z", "_T0", "__T0"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix));
+            let name = name.strip_prefix('_').unwrap_or(name).to_string();
+            if !is_encoded && !res.contains(&name) {
+                res.push(name);
+            }
+        }
+        res
+    }
+}
 
 pub fn last_run(app: &App) -> Option<LastRun> {
     let log = std::fs::read(log_path(app)).ok()?;
@@ -364,5 +382,8 @@ mod tests {
             }
         );
         assert_eq!(explain("fine"), LastRun::default());
+        let log = "[missing] optional $sSo6UIMenuC5UIKitE\n[missing] function _$s10Foundation\n\
+                   [missing] function _foo\n[missing] method -[NSFoo bar]\n";
+        assert_eq!(explain(log).readable_missing(), ["foo", "-[NSFoo bar]"]);
     }
 }

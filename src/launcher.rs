@@ -13,7 +13,7 @@ mod canvas;
 mod library;
 
 use crate::image::Image;
-use canvas::{Canvas, Color, Fonts, Picture, Rect};
+use canvas::{mix, Canvas, Color, Fonts, Picture, Rect};
 use library::{App, LastRun, Verdict};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Keycode;
@@ -23,26 +23,36 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
 
-const BAR: Color = (232, 230, 224);
-const BAR_LINE: Color = (190, 186, 177);
-const PANEL: Color = (245, 244, 240);
-const PANEL_LINE: Color = (212, 209, 202);
+// The home screen has the blue of the phone in iPain's icon, and the bar and
+// the sheet look like the ones that apps had in the time of such phones.
+const HOME_TOP: Color = (58, 116, 189);
+const HOME_BOTTOM: Color = (22, 52, 104);
+const LABEL_SHADOW: Color = (13, 32, 68);
+const BAR_TOP: Color = (178, 191, 208);
+const BAR_BOTTOM: Color = (108, 131, 161);
+const BAR_LINE: Color = (43, 57, 78);
+const STEEL: Color = (84, 111, 148);
+const SHEET: Color = (203, 210, 219);
+const SHEET_STRIPE: Color = (197, 204, 214);
+const SHEET_TEXT: Color = (64, 76, 98);
+const ROW_LINE: Color = (171, 175, 181);
+const ROW_VALUE: Color = (50, 79, 133);
 const WHITE: Color = (255, 255, 255);
-const TEXT: Color = (34, 32, 29);
-const FAINT: Color = (112, 108, 101);
-const SELECTED: Color = (43, 95, 168);
-const BAD: Color = (158, 47, 32);
-const DOUBTFUL: Color = (133, 90, 10);
-const GOOD: Color = (54, 107, 50);
-const MESSAGE: Color = (253, 243, 209);
-const MESSAGE_LINE: Color = (222, 201, 135);
+const TEXT: Color = (20, 22, 26);
+const GREEN: Color = (66, 145, 46);
+const RED: Color = (178, 44, 32);
+const GREY: Color = (138, 146, 158);
 
-const BAR_HEIGHT: f32 = 46.0;
-const MESSAGE_HEIGHT: f32 = 34.0;
-const PANEL_WIDTH: f32 = 276.0;
-const CELL: (f32, f32) = (116.0, 128.0);
-const ICON: f32 = 64.0;
-const LARGE_ICON: f32 = 80.0;
+const BAR_HEIGHT: f32 = 48.0;
+const MESSAGE_HEIGHT: f32 = 38.0;
+const SHEET_WIDTH: f32 = 308.0;
+const CELL: (f32, f32) = (122.0, 134.0);
+const ICON: f32 = 76.0;
+const LARGE_ICON: f32 = 88.0;
+/// How round the corners of icons are, relative to their size
+const ICON_RADIUS: f32 = 0.175;
+/// Space around the icons on the home screen
+const MARGIN: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Action {
@@ -81,6 +91,8 @@ struct Library {
     mouse: (f32, f32),
     buttons: Vec<(Rect, Action)>,
     pressed: Option<Action>,
+    /// The empty home screen, because it takes a while to draw
+    home: Option<Canvas>,
     requests: Sender<Request>,
     responses: Receiver<Response>,
 }
@@ -135,10 +147,15 @@ fn choose_files() -> Result<Vec<PathBuf>, String> {
     }
 }
 
-/// An icon for apps that don't have one: a grey square
+/// An icon for apps that don't have one: plain blue, with a letter on it later
 fn placeholder_icon() -> Image {
-    let mut image = Image::from_pixel_vec([176, 173, 166, 255].repeat(120 * 120), (120, 120));
-    image.round_corners(21.0, true, false);
+    let mut pixels = Vec::with_capacity(120 * 120 * 4);
+    for y in 0..120 {
+        let (r, g, b) = mix((120, 146, 184), (62, 86, 126), y as f32 / 119.0);
+        pixels.extend([r, g, b, 255].repeat(120));
+    }
+    let mut image = Image::from_pixel_vec(pixels, (120, 120));
+    image.round_corners(120.0 * ICON_RADIUS, true, false);
     image
 }
 
@@ -146,9 +163,53 @@ fn placeholder_icon() -> Image {
 fn draw_initial(canvas: &mut Canvas, fonts: &Fonts, name: &str, (x, y): (f32, f32), size: f32) {
     let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     let font_size = size * 0.5 * fonts.size_factor;
-    let height = fonts.bold.calculate_text_size(font_size, &initial, None).1;
+    let height = canvas.measure(&fonts.bold, font_size, &initial, size).1;
     let y = y + (size - height) / 2.0;
-    canvas.text(&fonts.bold, font_size, &initial, (x, y), size, true, WHITE, 1);
+    for (y, color) in [(y - 1.0, (44, 62, 94)), (y, WHITE)] {
+        canvas.text(
+            &fonts.bold,
+            font_size,
+            &initial,
+            (x, y),
+            size,
+            true,
+            color,
+            1,
+        );
+    }
+}
+
+/// The home screen without apps: iPain's icon has round squares on blue, and
+/// so does this, but large and faint.
+fn draw_home(canvas: &mut Canvas) {
+    let (width, height) = canvas.size();
+    let all = Rect::new(0.0, 0.0, width, height);
+    canvas.gradient(all, 0.0, HOME_TOP, HOME_BOTTOM, 1.0);
+    let (size, step) = (196.0, 232.0);
+    let line = canvas.hairline();
+    for column in 0..=(width / step) as usize {
+        for row in 0..=(height / step + 1.0) as usize {
+            // Every second column is lower, or it would look like a table.
+            let offset = if column % 2 == 0 { -150.0 } else { -34.0 };
+            let x = column as f32 * step - 56.0;
+            let square = Rect::new(x, row as f32 * step + offset, size, size);
+            let strength = [0.05, 0.085, 0.035][(column * 2 + row) % 3];
+            canvas.fill_round(square, size * ICON_RADIUS, WHITE, strength);
+            let inner = Rect::new(x, square.y + line, size, size);
+            canvas.fill_round(inner, size * ICON_RADIUS, HOME_BOTTOM, 0.10);
+        }
+    }
+    // A bit of noise, so that the gradient doesn't have visible steps
+    let mut noise = 0x2545_f491_u32;
+    for pixel in canvas.pixels.chunks_exact_mut(4) {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let change = [-2, -1, 0, 0, 1, 2, 1, -1][(noise >> 13) as usize % 8];
+        for channel in &mut pixel[..3] {
+            *channel = channel.saturating_add_signed(change);
+        }
+    }
 }
 
 impl Library {
@@ -174,6 +235,7 @@ impl Library {
             mouse: (-1.0, -1.0),
             buttons: Vec::new(),
             pressed: None,
+            home: None,
             requests,
             responses,
         }
@@ -186,6 +248,16 @@ impl Library {
     fn select(&mut self, path: Option<PathBuf>) {
         self.selected = path;
         self.last_run = self.selected_app().and_then(library::last_run);
+    }
+
+    fn select_last_played(&mut self) {
+        let played = |app: &&App| {
+            let modified = std::fs::metadata(library::log_path(app)).and_then(|log| log.modified());
+            modified.ok()
+        };
+        // max_by_key() would prefer the last one if none was played.
+        let path = self.apps.iter().rev().max_by_key(played);
+        self.select(path.map(|app| app.path.clone()));
     }
 
     fn insert(&mut self, app: App) {
@@ -280,7 +352,14 @@ impl Library {
                     self.select(Some(path));
                 }
                 Response::Failed(e) => self.message = Some(e),
-                Response::Idle => self.is_busy = false,
+                Response::Idle => {
+                    self.is_busy = false;
+                    // Clicking an icon shouldn't move the others, so the sheet
+                    // is always there. Start with what was played last.
+                    if self.selected_app().is_none() {
+                        self.select_last_played();
+                    }
+                }
             }
         }
         changed
@@ -370,140 +449,202 @@ impl Library {
         library::remove(app)?;
         let path = app.path.clone();
         self.apps.retain(|app| app.path != path);
-        self.select(None);
+        self.select_last_played();
         Ok(())
     }
 
-    /// Number of columns, and where the icons start
+    /// Number of columns, and how much space they have
     fn grid(&self, width: f32) -> (usize, f32) {
-        let space = width - if self.selected_app().is_some() { PANEL_WIDTH } else { 0.0 };
-        (((space - 24.0) / CELL.0).max(1.0) as usize, space)
+        let space = width
+            - if self.selected_app().is_some() {
+                SHEET_WIDTH
+            } else {
+                0.0
+            };
+        (((space - MARGIN * 2.0) / CELL.0).max(1.0) as usize, space)
     }
     fn top(&self) -> f32 {
-        BAR_HEIGHT + if self.message.is_some() { MESSAGE_HEIGHT } else { 0.0 }
+        BAR_HEIGHT
+            + if self.message.is_some() {
+                MESSAGE_HEIGHT
+            } else {
+                0.0
+            }
     }
 
-    fn button(&mut self, canvas: &mut Canvas, rect: Rect, text: &str, action: Action, main: bool) {
+    fn button(&mut self, canvas: &mut Canvas, rect: Rect, text: &str, action: Action, base: Color) {
         let hover = rect.contains(self.mouse);
         let pressed = hover && self.pressed == Some(action);
-        let shade = |color: Color, by: i16| -> Color {
-            let shade = |channel: u8| (i16::from(channel) + by).clamp(0, 255) as u8;
-            (shade(color.0), shade(color.1), shade(color.2))
+        let base = match (pressed, hover) {
+            (true, _) => mix(base, (0, 0, 0), 0.28),
+            (_, true) => mix(base, WHITE, 0.10),
+            _ => base,
         };
-        let change = match (pressed, hover) {
-            (true, _) => -22,
-            (_, true) => -8,
-            _ => 0,
-        };
-        let (fill, border, color) = if main {
-            (shade(SELECTED, change), shade(SELECTED, -30), WHITE)
-        } else {
-            (shade((250, 249, 246), change), (170, 166, 157), TEXT)
-        };
-        canvas.bordered(rect, 4.0, fill, border);
-        let font = &self.fonts.regular;
-        let size = 13.0 * self.fonts.size_factor;
-        let height = font.calculate_text_size(size, text, None).1;
-        canvas.text(
-            font,
-            size,
-            text,
-            (rect.x, rect.y + (rect.height - height) / 2.0),
-            rect.width,
-            true,
-            color,
-            1,
+        let line = canvas.hairline();
+        let radius = if rect.height > 36.0 { 8.0 } else { 5.0 };
+        // It's pressed into what's around it, so there's light on the lower edge.
+        let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
+        canvas.fill_round(below, radius, WHITE, 0.45);
+        canvas.fill_round(rect, radius, mix(base, (0, 0, 0), 0.45), 1.0);
+        let inner = rect.inset(line);
+        let light = mix(base, WHITE, if pressed { 0.05 } else { 0.38 });
+        canvas.gradient(inner, radius - line, light, base, 1.0);
+        let half = Rect::new(
+            inner.x,
+            inner.y + inner.height / 2.0,
+            inner.width,
+            inner.height / 2.0,
         );
+        canvas.fill_round(half, radius - line, mix(base, (0, 0, 0), 0.5), 0.13);
+
+        let font = &self.fonts.bold;
+        let size = if rect.height > 36.0 { 16.0 } else { 12.5 } * self.fonts.size_factor;
+        let height = canvas.measure(font, size, text, rect.width).1;
+        let y = rect.y + (rect.height - height) / 2.0;
+        for (y, color) in [(y - 1.0, mix(base, (0, 0, 0), 0.5)), (y, WHITE)] {
+            canvas.text(font, size, text, (rect.x, y), rect.width, true, color, 1);
+        }
         self.buttons.push((rect, action));
     }
 
     fn draw(&mut self, canvas: &mut Canvas) {
-        let (width, height) = canvas.size();
+        let (width, _) = canvas.size();
         let size = self.fonts.size_factor;
         self.buttons.clear();
-        canvas.fill(Rect::new(0.0, 0.0, width, height), WHITE);
+        let is_right_size =
+            |home: &Canvas| (home.width, home.height) == (canvas.width, canvas.height);
+        if !self.home.as_ref().is_some_and(is_right_size) {
+            let mut home = Canvas::new(canvas.width, canvas.height, canvas.scale);
+            draw_home(&mut home);
+            self.home = Some(home);
+        }
+        canvas
+            .pixels
+            .copy_from_slice(&self.home.as_ref().unwrap().pixels);
         self.draw_icons(canvas);
+        self.draw_sheet(canvas);
 
         // Bar at the top
-        canvas.fill(Rect::new(0.0, 0.0, width, BAR_HEIGHT), BAR);
-        canvas.fill(Rect::new(0.0, BAR_HEIGHT - 1.0, width, 1.0), BAR_LINE);
-        self.buttons.retain(|(rect, _)| rect.y + rect.height > BAR_HEIGHT);
-        self.button(canvas, Rect::new(12.0, 9.0, 92.0, 28.0), "Add app…", Action::Add, false);
-        let count = match self.apps.len() {
-            _ if self.is_busy && self.message.is_none() => "Reading apps…".to_string(),
-            0 => String::new(),
-            1 => "1 app".to_string(),
-            count => format!("{count} apps"),
-        };
-        canvas.text(
-            &self.fonts.regular,
-            12.0 * size,
-            &count,
-            (118.0, 15.0),
-            200.0,
-            false,
-            FAINT,
-            1,
-        );
-        if let Some(message) = self.message.clone() {
-            canvas.fill(Rect::new(0.0, BAR_HEIGHT, width, MESSAGE_HEIGHT), MESSAGE);
-            let line = Rect::new(0.0, BAR_HEIGHT + MESSAGE_HEIGHT - 1.0, width, 1.0);
-            canvas.fill(line, MESSAGE_LINE);
+        let line = canvas.hairline();
+        let bar = Rect::new(0.0, 0.0, width, BAR_HEIGHT);
+        canvas.shadow(bar, 0.0, 7.0, LABEL_SHADOW, 0.7);
+        canvas.gradient(bar, 0.0, BAR_TOP, BAR_BOTTOM, 1.0);
+        canvas.fill(Rect::new(0.0, 0.0, width, line), mix(BAR_TOP, WHITE, 0.5));
+        canvas.fill(Rect::new(0.0, BAR_HEIGHT - line, width, line), BAR_LINE);
+        self.buttons
+            .retain(|(rect, _)| rect.y + rect.height > BAR_HEIGHT);
+        let title_size = 20.0 * size;
+        let title_height = canvas
+            .measure(&self.fonts.bold, title_size, "iPain", width)
+            .1;
+        let y = (BAR_HEIGHT - title_height) / 2.0;
+        for (y, color) in [(y - 1.0, (62, 80, 108)), (y, WHITE)] {
             canvas.text(
-                &self.fonts.regular,
-                12.5 * size,
+                &self.fonts.bold,
+                title_size,
+                "iPain",
+                (0.0, y),
+                width,
+                true,
+                color,
+                1,
+            );
+        }
+        self.button(
+            canvas,
+            Rect::new(10.0, 9.0, 84.0, 30.0),
+            "Add app",
+            Action::Add,
+            STEEL,
+        );
+
+        if let Some(message) = self.message.clone() {
+            let rect = Rect::new(0.0, BAR_HEIGHT, width, MESSAGE_HEIGHT);
+            canvas.gradient(rect, 0.0, (52, 58, 68), (28, 32, 40), 0.95);
+            canvas.fill(Rect::new(0.0, self.top() - line, width, line), (8, 10, 14));
+            let font = &self.fonts.regular;
+            let font_size = 13.0 * size;
+            let height = canvas.measure(font, font_size, "A", width).1;
+            let y = BAR_HEIGHT + (MESSAGE_HEIGHT - height) / 2.0;
+            canvas.text(
+                font,
+                font_size,
                 &message,
-                (14.0, BAR_HEIGHT + 9.0),
-                width - 110.0,
+                (16.0, y),
+                width - 100.0,
                 false,
-                TEXT,
+                WHITE,
                 1,
             );
             if !self.is_busy {
-                let rect = Rect::new(width - 70.0, BAR_HEIGHT + 5.0, 58.0, 23.0);
-                self.button(canvas, rect, "OK", Action::CloseMessage, false);
+                let rect = Rect::new(width - 66.0, BAR_HEIGHT + 6.0, 54.0, 26.0);
+                self.button(canvas, rect, "OK", Action::CloseMessage, (84, 92, 106));
             }
         }
-        self.draw_panel(canvas);
+    }
+
+    /// Text on the home screen: white, with a shadow
+    fn label(&self, canvas: &mut Canvas, size: f32, text: &str, at: (f32, f32), width: f32) {
+        let size = size * self.fonts.size_factor;
+        for (down, strength, color) in [
+            (2.0, 0.35, LABEL_SHADOW),
+            (1.5, 0.35, LABEL_SHADOW),
+            (1.0, 0.6, LABEL_SHADOW),
+            (0.0, 1.0, WHITE),
+        ] {
+            canvas.text_strength = strength;
+            let at = (at.0, at.1 + down);
+            canvas.text(&self.fonts.bold, size, text, at, width, true, color, 1);
+        }
     }
 
     fn draw_icons(&mut self, canvas: &mut Canvas) {
         let (width, height) = canvas.size();
-        let size = self.fonts.size_factor;
         let top = self.top();
         let (columns, space) = self.grid(width);
         if self.apps.is_empty() {
-            if !self.is_busy {
-                let y = top + (height - top) * 0.36;
-                let bold = &self.fonts.bold;
-                canvas.text(bold, 18.0 * size, "No apps yet", (0.0, y), space, true, TEXT, 1);
-                canvas.text(
-                    &self.fonts.regular,
-                    13.0 * size,
-                    "Drag an .ipa file into this window, or click Add app.",
-                    (0.0, y + 32.0),
-                    space,
-                    true,
-                    FAINT,
-                    2,
+            // Places for apps, to drop them on
+            let middle = (space / 2.0, top + (height - top) * 0.40);
+            for i in 0..3 {
+                let x = middle.0 + (i as f32 - 1.5) * (ICON + 22.0) + 11.0;
+                let place = Rect::new(x, middle.1 - ICON, ICON, ICON);
+                let radius = ICON * ICON_RADIUS;
+                let line = canvas.hairline();
+                canvas.fill_round(
+                    Rect::new(x, place.y + line, ICON, ICON),
+                    radius,
+                    WHITE,
+                    0.25,
                 );
+                canvas.gradient(place, radius, (20, 46, 92), (38, 78, 138), 0.9);
             }
+            let (title, help) = if self.is_busy {
+                ("Reading your apps…", "")
+            } else {
+                (
+                    "Drop an .ipa file here",
+                    "or click Add app. iPain keeps its own copy.",
+                )
+            };
+            self.label(canvas, 21.0, title, (0.0, middle.1 + 28.0), space);
+            self.label(canvas, 13.0, help, (0.0, middle.1 + 62.0), space);
             return;
         }
         let rows = self.apps.len().div_ceil(columns);
-        let largest = (rows as f32 * CELL.1 + 24.0 - (height - top)).max(0.0);
+        let largest = (rows as f32 * CELL.1 + MARGIN * 2.0 - (height - top)).max(0.0);
         self.scroll = self.scroll.clamp(0.0, largest);
+        let cell_width = (space - MARGIN * 2.0) / columns as f32;
         for i in 0..self.apps.len() {
-            let x = 12.0 + (i % columns) as f32 * CELL.0;
-            let y = top + 12.0 + (i / columns) as f32 * CELL.1 - self.scroll;
-            let cell = Rect::new(x, y, CELL.0, CELL.1);
+            let x = MARGIN + (i % columns) as f32 * cell_width;
+            let y = top + MARGIN + (i / columns) as f32 * CELL.1 - self.scroll;
+            let cell = Rect::new(x, y, cell_width, CELL.1);
             self.buttons.push((cell, Action::Select(i)));
             if y > height || y + CELL.1 < 0.0 {
                 continue;
             }
             let app = &self.apps[i];
             let scale = canvas.scale;
-            let [picture, _] = self.pictures.entry(app.path.clone()).or_insert_with(|| {
+            self.pictures.entry(app.path.clone()).or_insert_with(|| {
                 let placeholder;
                 let icon = match &app.icon {
                     Some(icon) => icon,
@@ -514,181 +655,254 @@ impl Library {
                 };
                 [ICON, LARGE_ICON].map(|size| Picture::new(icon, (size * scale).round() as usize))
             });
-            let is_bad = app.verdict == Verdict::Bad;
-            let icon_x = x + (CELL.0 - ICON) / 2.0;
-            let alpha = if is_bad { 0.45 } else { 1.0 };
-            canvas.picture(picture, icon_x, y + 8.0, alpha);
-            if app.icon.is_none() {
-                draw_initial(canvas, &self.fonts, &app.name, (icon_x, y + 8.0), ICON);
-            }
-            let font = &self.fonts.regular;
-            let font_size = 12.5 * size;
-            let text_width = font.calculate_text_size(font_size, &app.name, None).0;
-            let text_width = text_width.min(CELL.0 - 14.0);
-            let is_selected = self.selected.as_ref() == Some(&app.path);
-            if is_selected {
-                let rect = Rect::new(
-                    x + (CELL.0 - text_width) / 2.0 - 6.0,
-                    y + ICON + 14.0,
-                    text_width + 12.0,
-                    20.0,
-                );
-                canvas.fill_round(rect, 4.0, SELECTED, 1.0);
-            }
-            canvas.text(
-                font,
-                font_size,
-                &app.name,
-                (x + 5.0, y + ICON + 16.0),
-                CELL.0 - 10.0,
-                true,
-                if is_selected { WHITE } else { TEXT },
-                1,
-            );
-            let (note, color) = if self.running.contains_key(&app.path) {
-                ("Running", GOOD)
-            } else if is_bad {
-                ("Can't run", BAD)
+            let is_running = self.running.contains_key(&app.path);
+            let is_pressed = self.pressed == Some(Action::Select(i));
+            let icon = Rect::new(x + (cell_width - ICON) / 2.0, y + 10.0, ICON, ICON);
+            let radius = ICON * ICON_RADIUS;
+            if self.selected.as_ref() == Some(&app.path) {
+                canvas.shadow(icon.inset(-5.0), radius + 5.0, 9.0, WHITE, 0.55);
+                canvas.fill_round(icon.inset(-3.0), radius + 3.0, WHITE, 1.0);
             } else {
-                continue;
-            };
-            canvas.text(
-                font,
-                11.0 * size,
-                note,
-                (x, y + ICON + 36.0),
-                CELL.0,
-                true,
-                color,
-                1,
-            );
+                let below = Rect::new(icon.x, icon.y + 3.0, ICON, ICON);
+                canvas.shadow(below, radius, 6.0, LABEL_SHADOW, 0.65);
+            }
+            // iOS puts icons with transparent parts on black.
+            canvas.fill_round(icon.inset(1.0), radius + 1.0, (0, 0, 0), 1.0);
+            canvas.picture(&self.pictures[&app.path][0], icon.x, icon.y, 1.0);
+            if app.icon.is_none() {
+                draw_initial(canvas, &self.fonts, &app.name, (icon.x, icon.y), ICON);
+            }
+            if is_pressed || (app.is_encrypted && !is_running) {
+                canvas.fill_round(icon, radius, (0, 0, 0), 0.45);
+            }
+            let below = icon.y + ICON + 7.0;
+            self.label(canvas, 12.5, &app.name, (x + 4.0, below), cell_width - 8.0);
+            if is_running {
+                // Like the badges on a phone's home screen
+                let badge = Rect::new(icon.x + ICON - 13.0, icon.y - 9.0, 22.0, 22.0);
+                let under = Rect::new(badge.x, badge.y + 2.0, badge.width, badge.height);
+                canvas.shadow(under, 11.0, 3.0, LABEL_SHADOW, 0.6);
+                canvas.fill_round(badge, 11.0, WHITE, 1.0);
+                canvas.gradient(badge.inset(2.0), 9.0, (128, 205, 96), GREEN, 1.0);
+                self.triangle(canvas, (badge.x + 8.5, badge.y + 6.5), 9.0, WHITE);
+            }
         }
     }
 
-    fn draw_panel(&mut self, canvas: &mut Canvas) {
+    /// A triangle that points to the right
+    fn triangle(&self, canvas: &mut Canvas, (x, y): (f32, f32), size: f32, color: Color) {
+        let line = canvas.hairline();
+        let mut row = 0.0;
+        while row < size {
+            let width = size * 0.85 * (1.0 - ((row + line / 2.0) / size * 2.0 - 1.0).abs());
+            canvas.fill(Rect::new(x, y + row, width, line), color);
+            row += line;
+        }
+    }
+
+    /// Text on the sheet, with light on its lower edge
+    fn sheet_text(
+        &self,
+        canvas: &mut Canvas,
+        (size, is_bold): (f32, bool),
+        text: &str,
+        (x, y): (f32, f32),
+        width: f32,
+        (color, max_lines): (Color, usize),
+    ) -> f32 {
+        let font = if is_bold {
+            &self.fonts.bold
+        } else {
+            &self.fonts.regular
+        };
+        let size = size * self.fonts.size_factor;
+        let line = canvas.hairline();
+        let light = mix(SHEET, WHITE, 0.75);
+        canvas.text(
+            font,
+            size,
+            text,
+            (x, y + line),
+            width,
+            false,
+            light,
+            max_lines,
+        );
+        canvas.text(font, size, text, (x, y), width, false, color, max_lines)
+    }
+
+    /// A white box for rows
+    fn group(&self, canvas: &mut Canvas, rect: Rect) {
+        let line = canvas.hairline();
+        let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
+        canvas.fill_round(below, 9.0, WHITE, 0.7);
+        canvas.bordered(rect, 9.0, (251, 252, 253), ROW_LINE);
+    }
+
+    fn draw_sheet(&mut self, canvas: &mut Canvas) {
         let (width, height) = canvas.size();
         let size = self.fonts.size_factor;
         let top = self.top();
-        let left = width - PANEL_WIDTH;
-        if self.selected_app().is_some() {
-            self.buttons
-                .retain(|(rect, action)| !matches!(action, Action::Select(_)) || rect.x < left);
-        }
+        let left = width - SHEET_WIDTH;
         let Some(app) = self.selected_app() else {
             return;
         };
-        canvas.fill(Rect::new(left, top, PANEL_WIDTH, height - top), PANEL);
-        canvas.fill(Rect::new(left, top, 1.0, height - top), PANEL_LINE);
-        let (x, inner) = (left + 18.0, PANEL_WIDTH - 36.0);
+        let sheet = Rect::new(left, 0.0, SHEET_WIDTH, height);
+        canvas.shadow(sheet, 0.0, 12.0, LABEL_SHADOW, 0.9);
+        canvas.fill(sheet, SHEET);
+        let mut stripe = left;
+        while stripe < width {
+            canvas.fill(Rect::new(stripe, top, 2.0, height - top), SHEET_STRIPE);
+            stripe += 7.0;
+        }
+        let (x, inner) = (left + 16.0, SHEET_WIDTH - 32.0);
         let mut y = top + 18.0;
+
+        let icon = Rect::new(x, y, LARGE_ICON, LARGE_ICON);
+        let radius = LARGE_ICON * ICON_RADIUS;
+        let below = Rect::new(x, y + 3.0, LARGE_ICON, LARGE_ICON);
+        canvas.shadow(below, radius, 6.0, (40, 50, 70), 0.55);
         if let Some([_, picture]) = self.pictures.get(&app.path) {
+            canvas.fill_round(icon.inset(1.0), radius + 1.0, (0, 0, 0), 1.0);
             canvas.picture(picture, x, y, 1.0);
         }
         if app.icon.is_none() {
-            draw_initial(canvas, &self.fonts, &app.name, (x, y), LARGE_ICON);
+            draw_initial(canvas, &self.fonts, &app.name, (icon.x, icon.y), LARGE_ICON);
         }
-        let (regular, bold) = (&self.fonts.regular, &self.fonts.bold);
         let beside = (x + LARGE_ICON + 14.0, inner - LARGE_ICON - 14.0);
-        let used = canvas.text(
-            bold,
-            16.0 * size,
+        let name_height = canvas
+            .measure(&self.fonts.bold, 18.0 * size, &app.name, beside.1)
+            .1;
+        let version = format!("Version {}", app.version);
+        let line_height = canvas
+            .measure(&self.fonts.regular, 12.5 * size, "A", inner)
+            .1;
+        let used = name_height.min(line_height * 3.2) + 4.0 + line_height;
+        let at = y + ((LARGE_ICON - used) / 2.0).max(0.0);
+        let used = self.sheet_text(
+            canvas,
+            (18.0, true),
             &app.name,
-            (beside.0, y + 4.0),
+            (beside.0, at),
             beside.1,
-            false,
-            TEXT,
-            2,
+            (TEXT, 2),
         );
-        canvas.text(
-            regular,
-            12.0 * size,
-            &format!("Version {}", app.version),
-            (beside.0, y + used + 8.0),
+        let at = (beside.0, at + used + 4.0);
+        self.sheet_text(
+            canvas,
+            (12.5, false),
+            &version,
+            at,
             beside.1,
-            false,
-            FAINT,
-            1,
+            (SHEET_TEXT, 1),
         );
-        y += LARGE_ICON + 16.0;
+        y += LARGE_ICON + 18.0;
 
         let is_running = self.running.contains_key(&app.path);
-        let (is_encrypted, verdict) = (app.is_encrypted, app.verdict);
-        let mut sections: Vec<(String, Color)> = Vec::new();
-        if !app.reason.is_empty() {
-            let color = match verdict {
-                Verdict::Bad => BAD,
-                _ => DOUBTFUL,
-            };
-            sections.push((app.reason.clone(), color));
+        let is_encrypted = app.is_encrypted;
+        let reason = app.reason.clone();
+        let mut facts = vec![("Processor", app.kind.to_string())];
+        if !app.minimum_os.is_empty() {
+            facts.push(("Made for", format!("iOS {} or later", app.minimum_os)));
         }
-        let kind = app.kind;
-        let facts = if app.minimum_os.is_empty() {
-            format!("{kind} app\n{}", app.identifier)
-        } else {
-            format!(
-                "{kind} app for iOS {} or later\n{}",
-                app.minimum_os, app.identifier
-            )
-        };
-        sections.push((facts, FAINT));
-        let mut has_log = false;
-        if let Some(last_run) = self.last_run.as_ref().filter(|_| !is_running) {
-            has_log = true;
-            if let Some(crash) = &last_run.crash {
-                sections.push((format!("Last time, it stopped because of this:\n{crash}"), TEXT));
+        if !is_encrypted {
+            let rect = Rect::new(x, y, inner, 42.0);
+            if is_running {
+                self.button(canvas, rect, "Stop", Action::Stop, RED);
+            } else {
+                self.button(canvas, rect, "Play", Action::Play, GREEN);
             }
-            if !last_run.missing.is_empty() {
-                let mut text = "It wanted things that iPain doesn't have yet:".to_string();
-                for missing in last_run.missing.iter().take(6) {
-                    text.push_str("\n– ");
-                    text.push_str(missing);
+            y += 54.0;
+        }
+        let bottom = height - 54.0;
+        if !reason.is_empty() {
+            let at = (x + 4.0, y);
+            y += self.sheet_text(
+                canvas,
+                (12.5, false),
+                &reason,
+                at,
+                inner - 8.0,
+                (SHEET_TEXT, 6),
+            );
+            y += 14.0;
+        }
+
+        let row_height = 34.0;
+        let rect = Rect::new(x, y, inner, row_height * facts.len() as f32);
+        if y + rect.height < bottom {
+            self.group(canvas, rect);
+            for (i, (name, value)) in facts.iter().enumerate() {
+                let row = y + row_height * i as f32;
+                if i > 0 {
+                    canvas.fill(Rect::new(x, row, inner, canvas.hairline()), ROW_LINE);
                 }
-                if last_run.missing.len() > 6 {
-                    text.push_str(&format!("\nand {} more", last_run.missing.len() - 6));
+                let at = row + (row_height - line_height) / 2.0;
+                let (regular, bold) = (&self.fonts.regular, &self.fonts.bold);
+                let font_size = 12.5 * size;
+                canvas.text(bold, font_size, name, (x + 12.0, at), inner, false, TEXT, 1);
+                let used = canvas.measure(regular, font_size, value, inner).0;
+                let at = (x + inner - 12.0 - used, at);
+                canvas.text(
+                    regular,
+                    font_size,
+                    value,
+                    at,
+                    used + 2.0,
+                    false,
+                    ROW_VALUE,
+                    1,
+                );
+            }
+            y += rect.height + 16.0;
+        }
+
+        let last_run = self.last_run.as_ref().filter(|_| !is_running);
+        let has_log = last_run.is_some();
+        // What's missing only matters if it didn't work.
+        if let Some((crash, last_run)) =
+            last_run.and_then(|last_run| Some((last_run.crash.clone()?, last_run)))
+        {
+            let missing = last_run.readable_missing();
+            let mut texts = vec![crash];
+            if !missing.is_empty() {
+                let shown = missing.len().min(4);
+                let mut text = format!("iPain doesn't have:\n{}", missing[..shown].join("\n"));
+                match missing.len() - shown {
+                    0 => (),
+                    1 => text.push_str("\n(1 more is in the log)"),
+                    more => text.push_str(&format!("\n({more} more are in the log)")),
                 }
-                sections.push((text, TEXT));
+                texts.push(text);
+            }
+            let title = "Why it stopped last time";
+            if y + line_height * 3.0 + 30.0 < bottom {
+                let at = (x + 4.0, y);
+                y += self.sheet_text(canvas, (13.5, true), title, at, inner, (SHEET_TEXT, 1)) + 7.0;
+                for text in texts {
+                    let font = &self.fonts.regular;
+                    let space = ((bottom - y - 18.0) / line_height).max(0.0) as usize;
+                    if space == 0 {
+                        break;
+                    }
+                    let needed = canvas.measure(font, 12.5 * size, &text, inner - 24.0).1;
+                    let used = needed.min(space as f32 * line_height);
+                    self.group(canvas, Rect::new(x, y, inner, used + 18.0));
+                    let (at, width) = ((x + 12.0, y + 9.0), inner - 24.0);
+                    canvas.text(font, 12.5 * size, &text, at, width, false, TEXT, space);
+                    y += used + 28.0;
+                }
             }
         }
 
-        if !is_encrypted {
-            let rect = Rect::new(x, y, inner, 32.0);
-            if is_running {
-                self.button(canvas, rect, "Stop", Action::Stop, false);
-            } else {
-                let text = match verdict {
-                    Verdict::Bad => "Try anyway",
-                    _ => "Play",
-                };
-                self.button(canvas, rect, text, Action::Play, verdict != Verdict::Bad);
-            }
-            y += 46.0;
-        }
-        let bottom = height - 48.0;
-        for (text, color) in sections {
-            let lines = ((bottom - y) / 17.0).max(0.0) as usize;
-            if lines == 0 {
-                break;
-            }
-            y += canvas.text(
-                &self.fonts.regular,
-                12.5 * size,
-                &text,
-                (x, y),
-                inner,
-                false,
-                color,
-                lines,
-            ) + 12.0;
-        }
-        canvas.fill(Rect::new(left + 1.0, bottom, PANEL_WIDTH, 48.0), PANEL);
         let half = (inner - 10.0) / 2.0;
+        let mut rect = Rect::new(x, height - 44.0, half, 30.0);
         if has_log {
-            let rect = Rect::new(x, bottom + 6.0, half, 28.0);
-            self.button(canvas, rect, "Show log", Action::ShowLog, false);
+            self.button(canvas, rect, "Show log", Action::ShowLog, GREY);
+            rect.x += half + 10.0;
         }
         if !is_running {
-            let rect = Rect::new(x + half + 10.0, bottom + 6.0, half, 28.0);
-            self.button(canvas, rect, "Remove…", Action::Remove, false);
+            self.button(canvas, rect, "Remove", Action::Remove, GREY);
         }
     }
 
@@ -724,7 +938,9 @@ pub fn run() -> Result<(), String> {
     let scale = if cfg!(target_os = "windows") {
         video
             .display_dpi(0)
-            .map_or(1.0, |(_, horizontal, _)| (horizontal / 96.0 * 4.0).round() / 4.0)
+            .map_or(1.0, |(_, horizontal, _)| {
+                (horizontal / 96.0 * 4.0).round() / 4.0
+            })
             .clamp(1.0, 4.0)
     } else {
         std::env::var("IPAIN_SCALE")
@@ -734,12 +950,12 @@ pub fn run() -> Result<(), String> {
     };
     let pixels = |size: f32| (size * scale) as u32;
     let mut window = video
-        .window("iPain", pixels(880.0), pixels(580.0))
+        .window("iPain", pixels(980.0), pixels(640.0))
         .position_centered()
         .resizable()
         .build()
         .map_err(|e| e.to_string())?;
-    let _ = window.set_minimum_size(pixels(560.0), pixels(420.0));
+    let _ = window.set_minimum_size(pixels(640.0), pixels(480.0));
     if let Ok(icon) = Image::from_bytes(include_bytes!("../res/icon.png")) {
         crate::window::set_window_icon(&mut window, icon);
     }
@@ -771,13 +987,6 @@ pub fn run() -> Result<(), String> {
                             library.perform(Action::Play, &window)
                         }
                         Some(Action::Select(_)) => library.perform(action.unwrap(), &window),
-                        None if library.mouse.1 > library.top() => {
-                            let (width, _) = window.size();
-                            // Not when it's the side panel
-                            if library.mouse.0 < library.grid(width as f32 / scale).1 {
-                                library.select(None);
-                            }
-                        }
                         _ => (),
                     }
                 }
@@ -801,13 +1010,16 @@ pub fn run() -> Result<(), String> {
                 } => match key {
                     Keycode::Return => library.perform(Action::Play, &window),
                     Keycode::Delete => library.perform(Action::Remove, &window),
-                    Keycode::Escape => library.select(None),
                     Keycode::Left => library.move_selection(-1),
                     Keycode::Right => library.move_selection(1),
                     Keycode::Up | Keycode::Down => {
                         let (width, _) = window.size();
                         let columns = library.grid(width as f32 / scale).0 as isize;
-                        library.move_selection(if key == Keycode::Up { -columns } else { columns });
+                        library.move_selection(if key == Keycode::Up {
+                            -columns
+                        } else {
+                            columns
+                        });
                     }
                     _ => (),
                 },
