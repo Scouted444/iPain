@@ -1,0 +1,28 @@
+name: Guest libraries
+
+# Builds open-source libraries that are part of iOS, so that iPain can load
+# them for apps. Only needed when they change.
+
+on:
+  push:
+    branches: [guest-libraries]
+  workflow_dispatch:
+
+jobs:
+  cxx:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja
+      - run: guest_libraries/build-cxx.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: cxx, path: out }
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: guest_libraries/get-swift.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: swift, path: out }
