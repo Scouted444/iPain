@@ -21,6 +21,7 @@ macro(find_host_package)
     find_package(${ARGN})
 endmacro()
 T
+sed -i '' 's/MATCHES "Darwin"/MATCHES "iOS|Darwin"/; s/MATCHES Darwin/MATCHES "iOS|Darwin"/' $(grep -rl Darwin cmake CMakeLists.txt cocos external tests --include=CMakeLists.txt --include=*.cmake)
 mkdir b; cd b
 FLAGS="-Wno-everything -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES"
 cmake .. -GXcode -DCMAKE_TOOLCHAIN_FILE=../cmake/ios.toolchain.cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_LUA_LIBS=OFF -DBUILD_JS_LIBS=OFF -DIOS_ARCH=arm64 -DIOS_DEPLOYMENT_TARGET=12.0 "-DCMAKE_CXX_FLAGS=$FLAGS" "-DCMAKE_C_FLAGS=-Wno-everything" > $OUT/cmake.txt 2>&1; grep -A6 "CMake Error" $OUT/cmake.txt | head -60; ls
