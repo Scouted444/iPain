@@ -54,3 +54,12 @@ jobs:
       - run: tests/build.sh
       - uses: actions/upload-artifact@v4
         with: { name: tests, path: out }
+  cocos:
+    if: contains(github.event.head_commit.message, '[cocos]')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/build-cocos.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: cocos, path: out }
