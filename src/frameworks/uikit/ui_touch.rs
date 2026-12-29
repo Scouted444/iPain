@@ -6,7 +6,7 @@
 //! `UITouch`.
 
 use super::ui_event;
-use crate::frameworks::core_graphics::{CGPoint, CGRect};
+use crate::frameworks::core_graphics::{CGFloat, CGPoint, CGRect};
 use crate::frameworks::foundation::{NSInteger, NSTimeInterval, NSUInteger};
 use crate::mem::MutVoidPtr;
 use crate::objc::{
@@ -217,34 +217,34 @@ fn handle_touches_down(env: &mut Environment, map: HashMap<FingerId, Coords>) {
         let touch: id = msg![env; touches_arr objectAtIndex:i];
         let &UITouchHostObject { location, .. } = env.objc.borrow(touch);
 
-        // Assumes the windows in the list are ordered back-to-front.
-        // TODO: this may not be correct once we support windowLevel.
+        // The windows in the list are ordered back-to-front. A window can say
+        // that it has nothing at this point, for example if it only shows a
+        // small menu above everything else. Then it's the next one's turn.
         let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();
-        let Some((window, location_in_window)) = windows.into_iter().rev().find_map(|window| {
+        let mut found = None;
+        for window in windows.into_iter().rev() {
+            let hidden: bool = msg![env; window isHidden];
+            let alpha: CGFloat = msg![env; window alpha];
+            let interactible: bool = msg![env; window isUserInteractionEnabled];
+            if hidden || alpha < 0.01 || !interactible {
+                continue;
+            }
             let location_in_window: CGPoint =
                 msg![env; window convertPoint:location fromWindow:nil];
-            if msg![env; window pointInside:location_in_window withEvent:event] {
-                Some((window, location_in_window))
-            } else {
-                None
+            let view: id = msg![env; window hitTest:location_in_window withEvent:event];
+            if view != nil {
+                found = Some((window, location_in_window, view));
+                break;
             }
-        }) else {
+        }
+        let Some((window, location_in_window, view)) = found else {
             log!(
-                "Couldn't find a window for touch at {:?}, discarding",
+                "Couldn't find a view for touch at {:?}, discarding",
                 location,
             );
             continue;
         };
-
-        let view: id = msg![env; window hitTest:location_in_window withEvent:event];
-        if view == nil {
-            log!(
-                "Couldn't find a view for touch at {:?} in window {:?}, discarding",
-                location_in_window,
-                window,
-            );
-            continue;
-        } else {
+        {
             log_dbg!(
                 "Found view {:?} with frame {:?} for touch at {:?} in window {:?}",
                 view,

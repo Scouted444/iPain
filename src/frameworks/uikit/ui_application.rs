@@ -443,6 +443,16 @@ pub(super) fn exit(env: &mut Environment) {
 
     let center: id = msg_class![env; NSNotificationCenter defaultCenter];
 
+    if crate::abi64::is_64bit() {
+        // Like on a real device, apps don't get forever for this. Some versions
+        // of Unity never finish cleaning up here.
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            echo!("The app took too long to quit, exiting anyway.");
+            std::process::exit(0);
+        });
+    }
+
     {
         let pool: id = msg_class![env; NSAutoreleasePool new];
 
@@ -465,6 +475,10 @@ pub(super) fn exit(env: &mut Environment) {
 
         let notif_name = get_static_str(env, UIApplicationWillResignActiveNotification);
         () = msg![env; center postNotificationName:notif_name object:ui_application userInfo:nil];
+
+        // The app may have changed something just now.
+        let user_defaults: id = msg_class![env; NSUserDefaults standardUserDefaults];
+        let _: bool = msg![env; user_defaults synchronize];
 
         let _: () = msg![env; pool drain];
     };

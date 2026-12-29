@@ -98,7 +98,11 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())setHidden:(bool)is_hidden {
+    let was_hidden: bool = msg![env; this isHidden];
     () = msg_super![env; this setHidden:is_hidden];
+    if was_hidden && !is_hidden && crate::abi64::is_64bit() {
+        crate::modern::view::bring_window_to_front(env, this);
+    }
 
     // TODO: post UIWindowDidBecomeVisibleNotification,
     //            UIWindowDidBecomeHiddenNotification
@@ -126,8 +130,9 @@ pub const CLASSES: ClassExports = objc_classes! {
     // TODO: We don't currently have send any non-touch events to windows,
     // so there's no meaning in it yet.
 
-    // FIXME: This should also bump the window to the top of the list.
-
+    if crate::abi64::is_64bit() {
+        crate::modern::view::bring_window_to_front(env, this);
+    }
     () = msg![env; this makeKeyWindow];
 
     // TODO: post UIWindowDidBecomeVisibleNotification

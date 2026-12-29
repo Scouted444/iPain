@@ -59,6 +59,8 @@ pub struct Options {
     pub fps_limit: Option<f64>,
     pub force_composition: bool,
     pub network_access: bool,
+    /// File names of libraries of an app that it has to do without.
+    pub ignored_libraries: Vec<String>,
     pub popup_errors: bool,
     pub dumping_options: DumpingOptions,
     pub dumping_file: PathBuf,
@@ -93,6 +95,7 @@ impl Default for Options {
             fps_limit: Some(60.0), // Original iPhone is 60Hz and uses v-sync,
             force_composition: false,
             network_access: false,
+            ignored_libraries: Vec::new(),
             popup_errors: true,
             dumping_options: Default::default(),
             dumping_file: crate::paths::user_data_base_path().join("DUMP.txt"),
@@ -249,6 +252,11 @@ impl Options {
             }
         } else if arg == "--force-composition" {
             self.force_composition = true;
+        } else if let Some(value) = arg.strip_prefix("--ignore-library=") {
+            if value.is_empty() {
+                return Err("The name of a library is needed for --ignore-library=".to_string());
+            }
+            self.ignored_libraries.push(value.to_string());
         } else if arg == "--allow-network-access" {
             self.network_access = true;
         } else if arg == "--no-error-popup" {

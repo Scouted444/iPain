@@ -551,8 +551,13 @@ public:
     tpidrro_el0 = address;
   }
 
-  std::uint32_t cpsr() const override { return 0; }
-  void set_cpsr(std::uint32_t) override {}
+  // Only the flags of conditions. The rest would be about 32-bit code.
+  std::uint32_t cpsr() const override {
+    return pstate & 0xf0000000;
+  }
+  void set_cpsr(std::uint32_t cpsr) override {
+    pstate = (pstate & 0x0fffffff) | (cpsr & 0xf0000000);
+  }
 
   void invalidate_cache_range(VAddr start, std::uint32_t size) override {
     cpu->InvalidateCacheRange(UPPER | start, size);

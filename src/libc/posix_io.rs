@@ -217,10 +217,13 @@ pub fn open_direct(env: &mut Environment, path: ConstPtr<u8>, flags: i32) -> Fil
     if flags & O_NOFOLLOW != 0 {
         log!("Ignoring O_NOFOLLOW when opening {:?}", path_string);
     }
-    let res = match env
-        .fs
-        .open_with_options(GuestPath::new(&path_string), options)
-    {
+    let file = if matches!(path_string.as_str(), "/dev/random" | "/dev/urandom") {
+        Ok(GuestFile::Random)
+    } else {
+        env.fs
+            .open_with_options(GuestPath::new(&path_string), options)
+    };
+    let res = match file {
         Ok(file) => {
             let host_object = PosixFileHostObject {
                 file,

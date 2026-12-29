@@ -11,7 +11,7 @@ $CLANG -target arm64-apple-ios13 -ffreestanding -Os -w -c Crypto.c -o "$OUT/Cryp
 $CLANG -target arm64-apple-ios13 -ffreestanding -Os -w -c Decimal.c -o "$OUT/Decimal.o"
 $CLANG -target arm64-apple-ios13 -ffreestanding -O2 -w -c Accelerate.c -o "$OUT/Accelerate.o"
 $CLANG -target arm64-apple-ios13 -std=c++14 -nostdinc++ -ffreestanding -fno-rtti -fno-exceptions -Os -w -c OldStdCxx.cpp -o "$OUT/OldStdCxx.o"
-for f in Layout Gestures Foundation Drawing Controls Containers Scroll Tables Metal MetalKit GLKit Constants Exceptions Media Devices Core Dispatch Text Dates Locales Services Patterns CoreMore FoundationMore KitMore Decimals Extras Forwarding Operations AttributedStrings Complete CompleteMore Abstract Images KitComplete Properties; do
+for f in Layout Gestures Foundation Drawing Controls Containers Scroll Tables Metal MetalKit GLKit Constants Exceptions Media Devices Core Dispatch Text Dates Locales Services Patterns CoreMore FoundationMore KitMore Decimals Extras Forwarding Operations AttributedStrings Complete CompleteMore Abstract Images KitComplete Properties Video; do
 	$CLANG -target arm64-apple-ios13 -fobjc-arc -fblocks -Os -w -I. -c $f.m -o "$OUT/$f.o"
 done
 # The files from musl include headers of the C library. All of them are shim.h.

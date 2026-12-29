@@ -68,8 +68,10 @@
 @property(nonatomic, readonly) NSURL *URL;
 @end
 @interface AVPlayerItem : NSObject
+- (NSInteger)status;
 @end
 @interface AVPlayer : NSObject
+@property(nonatomic) float rate, volume; @property(nonatomic) NSInteger actionAtItemEnd; @property(nonatomic, getter=isMuted) BOOL muted; @property(nonatomic) BOOL allowsExternalPlayback, automaticallyWaitsToMinimizeStalling, preventsDisplaySleepDuringVideoPlayback; - (AVPlayerItem *)currentItem;
 @end
 @interface AVPlayerLayer : CALayer
 @property(nonatomic, retain) AVPlayer *player; @property(nonatomic, copy) NSString *videoGravity;

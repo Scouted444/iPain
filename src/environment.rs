@@ -126,6 +126,9 @@ pub struct Environment {
     // Sadly, setting ticks to 1 does not step properly, so Option is required.
     remaining_ticks: Option<u64>,
     panic_cell: Rc<Cell<Option<Environment>>>,
+    /// The code of the app has just crashed, and the current panic is about
+    /// that.
+    app_crashed: bool,
 }
 
 /// What to do next when executing this thread.
@@ -334,6 +337,7 @@ fn load_64bit_app(
     fs: &fs::Fs,
     mem: &mut mem::Mem,
     executable_bytes: &[u8],
+    ignored_libraries: &[String],
 ) -> Result<(mach_o::MachO, Vec<mach_o::MachO>), String> {
     // Apple's page size for 64-bit apps
     const PAGE_SIZE_64: u32 = 16 * 1024;
@@ -389,6 +393,13 @@ fn load_64bit_app(
         }) else {
             break;
         };
+        let file_name = path.rsplit('/').next().unwrap();
+        if ignored_libraries.iter().any(|ignored| ignored == file_name) {
+            if seen.insert(path.clone()) {
+                log!("Leaving out library {:?}, see --ignore-library.", path);
+            }
+            continue;
+        }
         let relative = ["@rpath/", "@executable_path/", "@loader_path/"]
             .iter()
             .find_map(|prefix| path.strip_prefix(prefix));
@@ -603,7 +614,13 @@ impl Environment {
         let use_64bit = architectures.arm64 && (!architectures.arm32 || prefer_64bit);
         crate::abi64::set_64bit(use_64bit);
         let (executable, mut dylibs) = if use_64bit {
-            load_64bit_app(&bundle, &fs, &mut mem, &executable_bytes)?
+            load_64bit_app(
+                &bundle,
+                &fs,
+                &mut mem,
+                &executable_bytes,
+                &options.ignored_libraries,
+            )?
         } else {
         let executable = mach_o::MachO::load_from_file(
             bundle.executable_path(),
@@ -818,6 +835,7 @@ impl Environment {
             yielder: std::ptr::null(),
             remaining_ticks: None,
             panic_cell: Rc::new(Cell::new(None)),
+            app_crashed: false,
         };
 
         if env.options.dumping_options.any() {
@@ -1050,6 +1068,7 @@ impl Environment {
             yielder: std::ptr::null(),
             remaining_ticks: None,
             panic_cell: Rc::new(Cell::new(None)),
+            app_crashed: false,
         }
     }
 
@@ -1617,8 +1636,41 @@ impl Environment {
     /// the app to return control on the original thread!
     pub fn run_call(&mut self) {
         let old_thread = self.current_thread;
-        self.run_inner();
+        if crate::abi64::is_64bit() && self.is_in_tweak(self.cpu.regs()[cpu::Cpu::PC]) {
+            self.run_tweak();
+        } else {
+            self.run_inner();
+        }
         assert!(self.current_thread == old_thread);
+    }
+
+    /// Like [Self::run_inner], but for code of a tweak. If that crashes, only
+    /// the call to it is given up, and the result is 0. The app itself doesn't
+    /// depend on it, and can go on.
+    fn run_tweak(&mut self) {
+        // The caller takes care of the other registers that have to be kept.
+        let mut preserved_x = [0; 12];
+        preserved_x.copy_from_slice(&self.cpu.x()[19..]);
+        let mut preserved_v = [0; 16];
+        preserved_v.copy_from_slice(&self.cpu.v()[16..32]);
+        let start = self.cpu.regs()[cpu::Cpu::PC];
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_inner()));
+        let Err(e) = res else {
+            return;
+        };
+        // It could also be an error in the emulator, or a thread that ends.
+        if !std::mem::take(&mut self.app_crashed) {
+            std::panic::resume_unwind(e);
+        }
+        let name = self.library_at(start).unwrap_or("a tweak");
+        log!(
+            "Warning: {name} has been added to this app, and it crashed. The app continues \
+             without what it was doing."
+        );
+        self.stack_trace_current();
+        self.cpu.x_mut()[19..].copy_from_slice(&preserved_x);
+        self.cpu.v_mut()[16..32].copy_from_slice(&preserved_v);
+        self.cpu.clear_return_value();
     }
 
     /// Switch the current thread, putting the old host context (if it exists)
@@ -1668,6 +1720,7 @@ impl Environment {
         }
 
         if self.gdb_server.is_none() {
+            self.app_crashed = true;
             let pc = self.cpu.regs()[cpu::Cpu::PC];
             if crate::abi64::is_64bit() && pc < 0x1000 {
                 let caller = self.library_at(self.cpu.regs()[cpu::Cpu::LR]);
@@ -1762,6 +1815,35 @@ impl Environment {
             .map(|bind| bind.symbol.strip_prefix('_').unwrap_or(&bind.symbol))
     }
 
+    /// Whether an address is in the memory of any 64-bit executable or library.
+    fn is_in_library(&self, address: u32) -> bool {
+        // They are loaded one after another, and everything else that has code
+        // usually comes later. This happens for every call to the emulator, so
+        // it's worth it to be quick.
+        let end = self.bins.iter().map(|bin| bin.last_segment_end).max();
+        address < end.unwrap_or(0)
+            && self.bins.iter().any(|bin| {
+                bin.info64.as_ref().is_some_and(|info| {
+                    (info.load_addr..bin.last_segment_end).contains(&address)
+                })
+            })
+    }
+
+    /// Whether an address is in a library that isn't part of the original app,
+    /// but that somebody has added to change how it works. Those are nearly
+    /// always made with CydiaSubstrate.
+    fn is_in_tweak(&self, address: u32) -> bool {
+        self.bins.iter().skip(1).any(|bin| {
+            bin.info64.as_ref().is_some_and(|info| {
+                (info.load_addr..bin.last_segment_end).contains(&address)
+                    && !info.path.ends_with("/CydiaSubstrate")
+            }) && bin
+                .dynamic_libraries
+                .iter()
+                .any(|path| path.ends_with("/CydiaSubstrate"))
+        })
+    }
+
     /// The name of the executable or library that an address belongs to.
     fn library_at(&self, address: u32) -> Option<&str> {
         self.bins
@@ -1829,6 +1911,12 @@ impl Environment {
                 // instruction after the SVC, but we want the
                 // address of the SVC itself.
                 let svc_pc = self.cpu.regs()[cpu::Cpu::PC] - 4;
+                // Ours are never in the app or a library, so this is the app's
+                // own. Its number says nothing then, and could be one of ours.
+                if crate::abi64::is_64bit() && self.is_in_library(svc_pc) {
+                    crate::libc::syscall::handle_syscall(self);
+                    return ThreadNextAction::Continue;
+                }
                 match svc {
                     dyld::Dyld::SVC_RETURN_TO_HOST => {
                         assert!(

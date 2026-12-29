@@ -267,8 +267,9 @@ static void collect(UIView *view, int parent) {
         CGSize size; NSNumber *known = is_label && [(UILabel *)view numberOfLines] != 1 ? objc_getAssociatedObject(view, &kWidth) : nil;
         if (known) { size = [view sizeThatFits:CGSizeMake([known doubleValue], 0)]; CGSize full = [view sizeThatFits:CGSizeMake(0, 0)]; size.width = MIN(full.width, [known doubleValue]); } else size = view.intrinsicContentSize;
         intrinsic(s, 0, known ? MAX(size.width, 0) : ceil(size.width), view); intrinsic(s, 1, ceil(size.height), view);
-        // Without enough constraints, prefer staying where it is.
-        CGRect f = view.frame; weak_value(s, 0, f.origin.x, 0.01); weak_value(s, 1, f.origin.y, 0.01); weak_value(s, 2, 0, 0.01); weak_value(s, 3, 0, 0.01);
+        // Without enough constraints, prefer being empty over staying where it is.
+        // Otherwise, a view that only has a bottom edge would cover everything.
+        CGRect f = view.frame; weak_value(s, 0, f.origin.x, 0.01); weak_value(s, 1, f.origin.y, 0.01); weak_value(s, 2, 0, 0.1); weak_value(s, 3, 0, 0.1);
     }
     for (UIView *child in view.subviews) collect(child, s);
 }

@@ -300,9 +300,11 @@ forControlEvents:(UIControlEvents)events {
     // The target is a *weak* reference!
 
     // The selector must be for a method with zero to two arguments
-    let sel_str = action.as_str(&env.mem);
-    let colon_count = sel_str.bytes().filter(|&b| b == b':').count();
-    assert!([0, 1, 2].contains(&colon_count));
+    if !crate::abi64::is_64bit() {
+        let sel_str = action.as_str(&env.mem);
+        let colon_count = sel_str.bytes().filter(|&b| b == b':').count();
+        assert!([0, 1, 2].contains(&colon_count));
+    }
 
     env.objc.borrow_mut::<UIControlHostObject>(this).action_targets.push((target, action, events));
 }
@@ -311,6 +313,14 @@ forControlEvents:(UIControlEvents)events {
               to:(id)target
         forEvent:(id)event { // UIEvent*
     assert!(target != nil); // TODO
+
+    // The name of the method doesn't always tell what it wants. In apps with
+    // scrambled names, there aren't any colons. iOS doesn't look at the name,
+    // and a method that takes less doesn't notice.
+    if crate::abi64::is_64bit() {
+        () = msg_send(env, (target, action, this, event));
+        return;
+    }
 
     let sel_str = action.as_str(&env.mem);
     let colon_count = sel_str.bytes().filter(|&b| b == b':').count();

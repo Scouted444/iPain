@@ -33,6 +33,7 @@ pub type blksize_t = u32;
 // enum values sourced from ```man 2 stat```
 pub const S_IFDIR: mode_t = 0o0040000;
 pub const S_IFREG: mode_t = 0o0100000;
+pub const S_IFCHR: mode_t = 0o0020000;
 
 #[allow(non_camel_case_types)]
 #[derive(Default)]
@@ -116,6 +117,7 @@ fn fstat_inner(env: &mut Environment, fd: FileDescriptor, buf: MutPtr<stat>) -> 
 
             // TODO: st_size
         }
+        GuestFile::Random => stat.st_mode |= S_IFCHR,
         _ => unimplemented!(),
     }
 

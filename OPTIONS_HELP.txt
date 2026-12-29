@@ -286,6 +286,15 @@ Other options:
     --allow-network-access
         Allow apps running in iPain to access the Internet and the local network.
 
+    --ignore-library=...
+        Start a 64-bit app without one of the libraries that come with it. This
+        is for libraries that somebody else added to the app, such as cheat
+        menus, if they cause problems. An app that needs the library won't work.
+
+        This is the name of the library's file, for example "Cheats.dylib" for
+        Frameworks/Cheats.dylib or "Cheats" for Frameworks/Cheats.framework. The
+        option can be used several times.
+
     --ignore-gl-errors
         Ignore host OpenGL errors as queried by glGetError function.
         This only affects return value of glGetError as seen by the guest

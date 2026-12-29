@@ -381,6 +381,8 @@ pub enum GuestFile {
     IpaBundleFile(IpaFile),
     ResourceFile(paths::ResourceFile),
     Socket,
+    /// `/dev/random` and `/dev/urandom`
+    Random,
 }
 
 impl GuestFile {
@@ -403,7 +405,7 @@ impl GuestFile {
     pub fn sync_all(&self) -> std::io::Result<()> {
         match self {
             GuestFile::File(file) => file.sync_all(),
-            GuestFile::IpaBundleFile(_) | GuestFile::ResourceFile(_) => Ok(()),
+            GuestFile::IpaBundleFile(_) | GuestFile::ResourceFile(_) | GuestFile::Random => Ok(()),
             GuestFile::Directory => {
                 log!("Warning: syncing directory as a guest file.");
                 Ok(())
@@ -439,7 +441,18 @@ impl GuestFile {
     pub fn is_seekable(&self) -> bool {
         // Due to legacy directory iteration support, directories are seekable
         // https://stackoverflow.com/questions/65911066/what-does-lseek-mean-for-a-directory-file-descriptor
-        !matches!(self, GuestFile::Socket)
+        !matches!(self, GuestFile::Socket | GuestFile::Random)
+    }
+}
+
+/// Rust's standard library gets the keys for its hash maps from the operating
+/// system's random number generator. The hash function is a good way of turning
+/// one of those into more bytes.
+fn fill_with_random_bytes(buf: &mut [u8]) {
+    use std::hash::BuildHasher;
+    let key = std::hash::RandomState::new();
+    for (i, chunk) in buf.chunks_mut(8).enumerate() {
+        chunk.copy_from_slice(&key.hash_one(i).to_le_bytes()[..chunk.len()]);
     }
 }
 
@@ -453,6 +466,10 @@ impl Read for GuestFile {
                 std::io::ErrorKind::IsADirectory,
                 "Attempt to read from a directory as a guest file",
             )),
+            GuestFile::Random => {
+                fill_with_random_bytes(buf);
+                Ok(buf.len())
+            }
             _ => unimplemented!(),
         }
     }
@@ -469,6 +486,7 @@ impl Write for GuestFile {
                 panic!("Attempt to write to a read-only file: {file:?}")
             }
             GuestFile::Directory => panic!("Attempt to write to a directory as a guest file"),
+            GuestFile::Random => Ok(buf.len()),
             _ => unimplemented!(),
         }
     }
@@ -484,6 +502,7 @@ impl Write for GuestFile {
                 panic!("Attempt to flush a read-only file: {file:?}")
             }
             GuestFile::Directory => panic!("Attempt to flush a directory as a guest file"),
+            GuestFile::Random => Ok(()),
             _ => unimplemented!(),
         }
     }
@@ -506,6 +525,7 @@ impl Seek for GuestFile {
                     "Attempt to seek a directory as a guest file",
                 ))
             }
+            GuestFile::Random => Ok(0),
             _ => unimplemented!(),
         }
     }
@@ -879,9 +899,11 @@ impl Fs {
                         })
                         .map_err(|_| ())
                 }
-                _ => unimplemented!(),
+                // Everything that came with the app or with the emulator
+                // gets the same date, like in `fstat`.
+                _ => Ok(1_600_000_000),
             },
-            _ => unimplemented!(),
+            _ => Ok(1_600_000_000),
         }
     }
 

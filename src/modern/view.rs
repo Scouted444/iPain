@@ -30,6 +30,8 @@ pub struct State {
     controllers: HashMap<id, ControllerState>,
     /// Root view controllers of windows (strong references).
     root_controllers: HashMap<id, id>,
+    /// `windowLevel` of windows, if it isn't 0.
+    window_levels: HashMap<id, CGFloat>,
     pub(super) main_operation_queue: Option<id>,
 }
 
@@ -102,6 +104,7 @@ pub fn object_will_dealloc(env: &mut Environment, object: id) {
         release(env, tint_color);
     }
     let state = &mut env.framework_state.modern.view;
+    state.window_levels.remove(&object);
     if let Some(controller) = state.root_controllers.remove(&object) {
         release(env, controller);
     }
@@ -388,6 +391,26 @@ pub fn controller_visibility_changed(env: &mut Environment, controller: id, visi
 
 /// Add the root view controller's view to a window, if that hasn't happened
 /// yet. UIKit puts this off until the window becomes visible.
+fn window_level(env: &Environment, window: id) -> CGFloat {
+    let levels = &env.framework_state.modern.view.window_levels;
+    levels.get(&window).copied().unwrap_or(0.0)
+}
+/// Put a window in front of all others, except for those with a higher level.
+pub fn bring_window_to_front(env: &mut Environment, window: id) {
+    let level = window_level(env, window);
+    let mut windows =
+        std::mem::take(&mut env.framework_state.uikit.ui_view.ui_window.windows);
+    if let Some(index) = windows.iter().position(|&other| other == window) {
+        windows.remove(index);
+        let index = windows
+            .iter()
+            .position(|&other| window_level(env, other) > level)
+            .unwrap_or(windows.len());
+        windows.insert(index, window);
+    }
+    env.framework_state.uikit.ui_view.ui_window.windows = windows;
+}
+
 pub fn attach_root_controller(env: &mut Environment, window: id) {
     let Some(&controller) = env
         .framework_state
@@ -954,8 +977,16 @@ pub const EXTENSIONS: ClassExports = objc_classes! {
         attach_root_controller(env, this);
     }
 }
-- (())setWindowLevel:(CGFloat)_level {}
-- (CGFloat)windowLevel { 0.0 }
+- (())setWindowLevel:(CGFloat)level {
+    if level == window_level(env, this) {
+        return;
+    }
+    env.framework_state.modern.view.window_levels.insert(this, level);
+    bring_window_to_front(env, this);
+}
+- (CGFloat)windowLevel {
+    window_level(env, this)
+}
 
 @end
 

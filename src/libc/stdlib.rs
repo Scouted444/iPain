@@ -88,6 +88,12 @@ fn free(env: &mut Environment, ptr: MutVoidPtr) {
     env.mem.free(ptr);
 }
 
+/// Like [atexit], but for a block.
+fn atexit_b(_env: &mut Environment, block: ConstVoidPtr) -> i32 {
+    log!("TODO: atexit_b({:?}) (unimplemented)", block);
+    0 // success
+}
+
 fn atexit(
     _env: &mut Environment,
     func: GuestFunction, // void (*func)(void)
@@ -669,6 +675,7 @@ pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(realloc(_, _)),
     export_c_func!(free(_)),
     export_c_func!(atexit(_)),
+    export_c_func!(atexit_b(_)),
     export_c_func!(atoi(_)),
     export_c_func!(atol(_)),
     export_c_func!(atof(_)),

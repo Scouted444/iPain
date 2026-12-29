@@ -181,22 +181,7 @@ TASK(data) TASK(download)
 - (void)invalidateAndCancel {} - (void)finishTasksAndInvalidate {} - (void)getAllTasksWithCompletionHandler:(void (^)(NSArray *))b { LATER(^{ b(@[]); }); } - (void)getTasksWithCompletionHandler:(void (^)(NSArray *, NSArray *, NSArray *))b { LATER(^{ b(@[], @[], @[]); }); }
 @end
 
-// === Videos. They fail to load, which apps have to expect. ===
-@implementation AVURLAsset
-+ (instancetype)URLAssetWithURL:(NSURL *)u options:(NSDictionary *)o { AVURLAsset *a = [self new]; a->_URL = u; return a; } + (instancetype)assetWithURL:(NSURL *)u { return [self URLAssetWithURL:u options:nil]; } - (instancetype)initWithURL:(NSURL *)u options:(NSDictionary *)o { return [AVURLAsset URLAssetWithURL:u options:o]; }
-- (void)loadValuesAsynchronouslyForKeys:(NSArray *)k completionHandler:(void (^)(void))b { LATER(^{ b(); }); } - (NSInteger)statusOfValueForKey:(NSString *)k error:(NSError **)e { if (e) *e = [NSError errorWithDomain:@"AVFoundationErrorDomain" code:-11828 userInfo:nil]; return 3; } - (NSArray *)tracksWithMediaType:(NSString *)t { return @[]; } - (NSArray *)tracks { return @[]; } - (BOOL)isPlayable { return NO; } - (id)resourceLoader { return nil; }
-@end
-@implementation AVPlayerItem
-+ (instancetype)playerItemWithAsset:(id)a { return [self new]; } + (instancetype)playerItemWithURL:(NSURL *)u { return [self new]; } - (NSInteger)status { return 2; } - (NSError *)error { return [NSError errorWithDomain:@"AVFoundationErrorDomain" code:-11828 userInfo:nil]; } - (void)addOutput:(id)o {} - (void)setAudioMix:(id)m {} - (id)audioMix { return nil; } - (void)seekToTime:(struct { long long a, b, c; })t {}
-@end
-@implementation AVPlayer
-+ (instancetype)playerWithPlayerItem:(id)i { return [self new]; } + (instancetype)playerWithURL:(NSURL *)u { return [self new]; } - (void)play {} - (void)pause {} - (float)rate { return 0; } - (void)setRate:(float)r {} - (id)currentItem { return nil; } - (NSInteger)status { return 2; } - (void)replaceCurrentItemWithPlayerItem:(id)i {} - (void)setAllowsExternalPlayback:(BOOL)b {} - (void)setVolume:(float)v {} - (void)setMuted:(BOOL)b {}
-@end
-@implementation AVPlayerLayer
-+ (instancetype)playerLayerWithPlayer:(id)p { return [self new]; }
-@end
-@implementation AVPlayerViewController
-@end
+// === Videos that an app wants to read by itself. See Video.m for playing. ===
 @implementation AVAssetReader
 + (instancetype)assetReaderWithAsset:(id)a error:(NSError **)e { if (e) *e = [NSError errorWithDomain:@"AVFoundationErrorDomain" code:-11828 userInfo:nil]; return nil; } - (instancetype)initWithAsset:(id)a error:(NSError **)e { return [AVAssetReader assetReaderWithAsset:a error:e]; }
 @end
