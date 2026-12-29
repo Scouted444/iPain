@@ -28,7 +28,7 @@ Emulating iOS means writing a replacement for everything in iOS that an app uses
 | Metal: shaders compiled from source | the parts of the language that Unity uses |
 | Metal: argument buffers, tessellation, tile and mesh shaders, ray tracing | not yet |
 | Unity | some games |
-| Video, in-app purchases, Game Center, Apple Arcade | no |
+| Video, in-app purchases, Game Center | no |
 
 These open-source Unity games were used for testing:
 
