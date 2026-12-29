@@ -1,0 +1,1013 @@
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+index 909dde7..a1b2077 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_a32.cpp
+@@ -17,6 +17,7 @@
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/opcodes.h"
++#include "dynarmic/interface/A32/config.h"
+ 
+ namespace Dynarmic::Backend::Arm64 {
+ 
+@@ -33,8 +34,13 @@ oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext&, IR::Cond co
+ 
+ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Terminal terminal, IR::LocationDescriptor initial_location, bool is_single_step);
+ 
+-void EmitA32Terminal(oaknut::CodeGenerator&, EmitContext&, IR::Term::Interpret, IR::LocationDescriptor, bool) {
+-    ASSERT_FALSE("Interpret should never be emitted.");
++void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Interpret terminal, IR::LocationDescriptor, bool) {
++    // There's no interpreter, so only the user can do something about it.
++    code.MOV(W1, A32::LocationDescriptor{terminal.next}.PC());
++    code.STR(W1, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
++    code.MOV(X2, static_cast<u64>(A32::Exception::UndefinedInstruction));
++    EmitRelocation(code, ctx, LinkTarget::ExceptionRaised);
++    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+ }
+ 
+ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_a64.cpp b/src/dynarmic/backend/arm64/emit_arm64_a64.cpp
+index 5152a54..466bbaa 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_a64.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_a64.cpp
+@@ -16,6 +16,7 @@
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/opcodes.h"
++#include "dynarmic/interface/A64/config.h"
+ 
+ namespace Dynarmic::Backend::Arm64 {
+ 
+@@ -32,8 +33,13 @@ oaknut::Label EmitA64Cond(oaknut::CodeGenerator& code, EmitContext&, IR::Cond co
+ 
+ void EmitA64Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Terminal terminal, IR::LocationDescriptor initial_location, bool is_single_step);
+ 
+-void EmitA64Terminal(oaknut::CodeGenerator&, EmitContext&, IR::Term::Interpret, IR::LocationDescriptor, bool) {
+-    ASSERT_FALSE("Interpret should never be emitted.");
++void EmitA64Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Interpret terminal, IR::LocationDescriptor, bool) {
++    // There's no interpreter, so only the user can do something about it.
++    code.MOV(X1, A64::LocationDescriptor{terminal.next}.PC());
++    code.STR(X1, Xstate, offsetof(A64JitState, pc));
++    code.MOV(X2, static_cast<u64>(A64::Exception::UnallocatedEncoding));
++    EmitRelocation(code, ctx, LinkTarget::ExceptionRaised);
++    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+ }
+ 
+ void EmitA64Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_cryptography.cpp b/src/dynarmic/backend/arm64/emit_arm64_cryptography.cpp
+index b0a3cb4..ef64616 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_cryptography.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_cryptography.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <mcl/bit_cast.hpp>
+ #include <oaknut/oaknut.hpp>
+ 
+ #include "dynarmic/backend/arm64/a32_jitstate.h"
+@@ -10,6 +11,7 @@
+ #include "dynarmic/backend/arm64/emit_arm64.h"
+ #include "dynarmic/backend/arm64/emit_context.h"
+ #include "dynarmic/backend/arm64/reg_alloc.h"
++#include "dynarmic/common/crypto/sm4.h"
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/opcodes.h"
+@@ -114,10 +116,13 @@ void EmitIR<IR::Opcode::AESMixColumns>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::SM4AccessSubstitutionBox>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    ctx.reg_alloc.PrepareForCall(args[0]);
++
++    code.UXTB(W0, W0);
++    code.MOV(Xscratch0, mcl::bit_cast<u64>(&Common::Crypto::SM4::AccessSubstitutionBox));
++    code.BLR(Xscratch0);
++    ctx.reg_alloc.DefineAsRegister(inst, X0);
+ }
+ 
+ template<>
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_floating_point.cpp b/src/dynarmic/backend/arm64/emit_arm64_floating_point.cpp
+index 22ec0ec..025de04 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_floating_point.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_floating_point.cpp
+@@ -74,12 +74,22 @@ template<size_t bitsize_from, size_t bitsize_to, bool is_signed>
+ static void EmitToFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+     auto Rto = ctx.reg_alloc.WriteReg<std::max<size_t>(bitsize_to, 32)>(inst);
+-    auto Vfrom = ctx.reg_alloc.ReadVec<bitsize_from>(args[0]);
++    auto Voriginal = ctx.reg_alloc.ReadVec<bitsize_from>(args[0]);
+     const size_t fbits = args[1].GetImmediateU8();
+     const auto rounding_mode = static_cast<FP::RoundingMode>(args[2].GetImmediateU8());
+-    RegAlloc::Realize(Rto, Vfrom);
++    RegAlloc::Realize(Rto, Voriginal);
+     ctx.fpsr.Load();
+ 
++    // All half-precision numbers can be converted without rounding.
++    const auto Vfrom = [&] {
++        if constexpr (bitsize_from == 16) {
++            code.FCVT(S0, Voriginal);
++            return S0;
++        } else {
++            return *Voriginal;
++        }
++    }();
++
+     if (rounding_mode == FP::RoundingMode::TowardsZero) {
+         if constexpr (is_signed) {
+             if constexpr (bitsize_to == 16) {
+@@ -185,10 +195,11 @@ static void EmitFromFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Ins
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPAbs16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Hoperand) {
++        code.FMOV(Wscratch0, Hoperand->toS());
++        code.AND(Wscratch0, Wscratch0, 0x7fff);
++        code.FMOV(Hresult->toS(), Wscratch0);
++    });
+ }
+ 
+ template<>
+@@ -312,10 +323,13 @@ void EmitIR<IR::Opcode::FPMul64>(oaknut::CodeGenerator& code, EmitContext& ctx,
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPMulAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitFourOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& H1, auto& H2) {
++        code.FCVT(D0, Ha);
++        code.FCVT(D1, H1);
++        code.FCVT(D2, H2);
++        code.FMADD(D0, D1, D2, D0);
++        code.FCVT(Hresult, D0);
++    });
+ }
+ 
+ template<>
+@@ -330,10 +344,13 @@ void EmitIR<IR::Opcode::FPMulAdd64>(oaknut::CodeGenerator& code, EmitContext& ct
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPMulSub16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitFourOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& H1, auto& H2) {
++        code.FCVT(D0, Ha);
++        code.FCVT(D1, H1);
++        code.FCVT(D2, H2);
++        code.FMSUB(D0, D1, D2, D0);
++        code.FCVT(Hresult, D0);
++    });
+ }
+ 
+ template<>
+@@ -358,10 +375,11 @@ void EmitIR<IR::Opcode::FPMulX64>(oaknut::CodeGenerator& code, EmitContext& ctx,
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPNeg16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Hoperand) {
++        code.FMOV(Wscratch0, Hoperand->toS());
++        code.EOR(Wscratch0, Wscratch0, 0x8000);
++        code.FMOV(Hresult->toS(), Wscratch0);
++    });
+ }
+ 
+ template<>
+@@ -376,10 +394,11 @@ void EmitIR<IR::Opcode::FPNeg64>(oaknut::CodeGenerator& code, EmitContext& ctx,
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRecipEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Hoperand) {
++        code.FCVT(S0, Hoperand);
++        code.FRECPE(S0, S0);
++        code.FCVT(Hresult, S0);
++    });
+ }
+ 
+ template<>
+@@ -394,10 +413,9 @@ void EmitIR<IR::Opcode::FPRecipEstimate64>(oaknut::CodeGenerator& code, EmitCont
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRecipExponent16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    // This is only for processors with half-precision arithmetic, like everything
++    // that uses it.
++    EmitTwoOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Hoperand) { code.FRECPX(Hresult, Hoperand); });
+ }
+ 
+ template<>
+@@ -412,10 +430,12 @@ void EmitIR<IR::Opcode::FPRecipExponent64>(oaknut::CodeGenerator& code, EmitCont
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRecipStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitThreeOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& Hb) {
++        code.FCVT(S0, Ha);
++        code.FCVT(S1, Hb);
++        code.FRECPS(S0, S0, S1);
++        code.FCVT(Hresult, S0);
++    });
+ }
+ 
+ template<>
+@@ -430,10 +450,41 @@ void EmitIR<IR::Opcode::FPRecipStepFused64>(oaknut::CodeGenerator& code, EmitCon
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRoundInt16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    const auto rounding_mode = static_cast<FP::RoundingMode>(inst->GetArg(1).GetU8());
++    const bool exact = inst->GetArg(2).GetU1();
++
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    auto Hresult = ctx.reg_alloc.WriteH(inst);
++    auto Hoperand = ctx.reg_alloc.ReadH(args[0]);
++    RegAlloc::Realize(Hresult, Hoperand);
++    ctx.fpsr.Load();
++
++    code.FCVT(S0, Hoperand);
++    if (exact) {
++        ASSERT(ctx.FPCR().RMode() == rounding_mode);
++        code.FRINTX(S0, S0);
++    } else {
++        switch (rounding_mode) {
++        case FP::RoundingMode::ToNearest_TieEven:
++            code.FRINTN(S0, S0);
++            break;
++        case FP::RoundingMode::TowardsPlusInfinity:
++            code.FRINTP(S0, S0);
++            break;
++        case FP::RoundingMode::TowardsMinusInfinity:
++            code.FRINTM(S0, S0);
++            break;
++        case FP::RoundingMode::TowardsZero:
++            code.FRINTZ(S0, S0);
++            break;
++        case FP::RoundingMode::ToNearest_TieAwayFromZero:
++            code.FRINTA(S0, S0);
++            break;
++        default:
++            ASSERT_FALSE("Invalid RoundingMode");
++        }
++    }
++    code.FCVT(Hresult, S0);
+ }
+ 
+ template<>
+@@ -512,10 +563,11 @@ void EmitIR<IR::Opcode::FPRoundInt64>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRSqrtEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Hoperand) {
++        code.FCVT(S0, Hoperand);
++        code.FRSQRTE(S0, S0);
++        code.FCVT(Hresult, S0);
++    });
+ }
+ 
+ template<>
+@@ -530,10 +582,12 @@ void EmitIR<IR::Opcode::FPRSqrtEstimate64>(oaknut::CodeGenerator& code, EmitCont
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPRSqrtStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitThreeOp<16>(code, ctx, inst, [&](auto& Hresult, auto& Ha, auto& Hb) {
++        code.FCVT(S0, Ha);
++        code.FCVT(S1, Hb);
++        code.FRSQRTS(S0, S0, S1);
++        code.FCVT(Hresult, S0);
++    });
+ }
+ 
+ template<>
+@@ -644,50 +698,32 @@ void EmitIR<IR::Opcode::FPDoubleToFixedU64>(oaknut::CodeGenerator& code, EmitCon
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedS16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 16, true>(code, ctx, inst);
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedS32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 32, true>(code, ctx, inst);
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedS64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 64, true>(code, ctx, inst);
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedU16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 16, false>(code, ctx, inst);
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedU32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 32, false>(code, ctx, inst);
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPHalfToFixedU64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, 64, false>(code, ctx, inst);
+ }
+ 
+ template<>
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_saturation.cpp b/src/dynarmic/backend/arm64/emit_arm64_saturation.cpp
+index 95b8b51..1468d85 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_saturation.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_saturation.cpp
+@@ -9,6 +9,7 @@
+ #include "dynarmic/backend/arm64/abi.h"
+ #include "dynarmic/backend/arm64/emit_arm64.h"
+ #include "dynarmic/backend/arm64/emit_context.h"
++#include "dynarmic/backend/arm64/fpsr_manager.h"
+ #include "dynarmic/backend/arm64/reg_alloc.h"
+ #include "dynarmic/ir/basic_block.h"
+ #include "dynarmic/ir/microinstruction.h"
+@@ -18,6 +19,19 @@ namespace Dynarmic::Backend::Arm64 {
+ 
+ using namespace oaknut::util;
+ 
++// The instructions that set FPSR.QC only exist for vector registers.
++template<size_t size, typename EmitFn>
++static void EmitSaturated(EmitContext& ctx, IR::Inst* inst, EmitFn emit) {
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    auto Vresult = ctx.reg_alloc.WriteVec<size>(inst);
++    auto Va = ctx.reg_alloc.ReadVec<size>(args[0]);
++    auto Vb = ctx.reg_alloc.ReadVec<size>(args[1]);
++    RegAlloc::Realize(Vresult, Va, Vb);
++    ctx.fpsr.Load();
++
++    emit(*Vresult, *Va, *Vb);
++}
++
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedAddWithFlag32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     const auto overflow_inst = inst->GetAssociatedPseudoOperation(IR::Opcode::GetOverflowFromOp);
+@@ -128,146 +142,92 @@ void EmitIR<IR::Opcode::UnsignedSaturation>(oaknut::CodeGenerator& code, EmitCon
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedAdd8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<8>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<16>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedAdd32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<32>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedAdd64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<64>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedDoublingMultiplyReturnHigh16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<16>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQDMULH(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedDoublingMultiplyReturnHigh32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<32>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQDMULH(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedSub8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<8>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedSub16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<16>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedSub32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<32>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::SignedSaturatedSub64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<64>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.SQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedAdd8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<8>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<16>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedAdd32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<32>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedAdd64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<64>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQADD(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedSub8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<8>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedSub16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<16>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedSub32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<32>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQSUB(Vresult, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::UnsignedSaturatedSub64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSaturated<64>(ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.UQSUB(Vresult, Va, Vb); });
+ }
+ 
+ }  // namespace Dynarmic::Backend::Arm64
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_vector.cpp b/src/dynarmic/backend/arm64/emit_arm64_vector.cpp
+index e14effc..511e5a3 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_vector.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_vector.cpp
+@@ -285,6 +285,57 @@ static void EmitGetElement(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* i
+     emit(Rresult, Qvalue, index);
+ }
+ 
++// Take the elements from the first operand where the comparison is true.
++template<typename EmitFn>
++static void EmitSelect64(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, EmitFn compare) {
++    EmitThreeOp(code, ctx, inst, [&](auto& Qresult, auto& Qa, auto& Qb) {
++        compare(V0.D2(), Qa->D2(), Qb->D2());
++        code.BSL(V0.B16(), Qa->B16(), Qb->B16());
++        code.MOV(Qresult->B16(), V0.B16());
++    });
++}
++
++// Multiply all elements. The upper and lower halves of the products are separate
++// results.
++template<size_t size, typename EmitLowFn, typename EmitHighFn>
++static void EmitMultiplyUpperAndLower(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, EmitLowFn low, EmitHighFn high) {
++    const auto upper_inst = inst->GetAssociatedPseudoOperation(IR::Opcode::GetUpperFromOp);
++    const auto lower_inst = inst->GetAssociatedPseudoOperation(IR::Opcode::GetLowerFromOp);
++
++    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
++    auto Qa = ctx.reg_alloc.ReadQ(args[0]);
++    auto Qb = ctx.reg_alloc.ReadQ(args[1]);
++    RegAlloc::Realize(Qa, Qb);
++
++    if constexpr (size == 16) {
++        low(V0.S4(), Qa->toD().H4(), Qb->toD().H4());
++        high(V1.S4(), Qa->H8(), Qb->H8());
++    } else {
++        static_assert(size == 32);
++        low(V0.D2(), Qa->toD().S2(), Qb->toD().S2());
++        high(V1.D2(), Qa->S4(), Qb->S4());
++    }
++
++    if (upper_inst) {
++        auto Qupper = ctx.reg_alloc.WriteQ(upper_inst);
++        RegAlloc::Realize(Qupper);
++        if constexpr (size == 16) {
++            code.UZP2(Qupper->H8(), V0.H8(), V1.H8());
++        } else {
++            code.UZP2(Qupper->S4(), V0.S4(), V1.S4());
++        }
++    }
++    if (lower_inst) {
++        auto Qlower = ctx.reg_alloc.WriteQ(lower_inst);
++        RegAlloc::Realize(Qlower);
++        if constexpr (size == 16) {
++            code.UZP1(Qlower->H8(), V0.H8(), V1.H8());
++        } else {
++            code.UZP1(Qlower->S4(), V0.S4(), V1.S4());
++        }
++    }
++}
++
+ template<>
+ void EmitIR<IR::Opcode::VectorGetElement8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+     EmitGetElement<8>(code, ctx, inst, [&](auto& Wresult, auto& Qvalue, u8 index) { code.UMOV(Wresult, Qvalue->Belem()[index]); });
+@@ -635,10 +686,11 @@ void EmitIR<IR::Opcode::VectorEqual64>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorEqual128>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitThreeOp(code, ctx, inst, [&](auto& Qresult, auto& Qa, auto& Qb) {
++        code.CMEQ(V0.S4(), Qa->S4(), Qb->S4());
++        code.UMINV(S0, V0.S4());
++        code.DUP(Qresult->S4(), V0.S()[0]);
++    });
+ }
+ 
+ template<>
+@@ -864,10 +916,7 @@ void EmitIR<IR::Opcode::VectorMaxS32>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorMaxS64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSelect64(code, ctx, inst, [&](auto Vmask, auto Va, auto Vb) { code.CMGT(Vmask, Va, Vb); });
+ }
+ 
+ template<>
+@@ -887,10 +936,7 @@ void EmitIR<IR::Opcode::VectorMaxU32>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorMaxU64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSelect64(code, ctx, inst, [&](auto Vmask, auto Va, auto Vb) { code.CMHI(Vmask, Va, Vb); });
+ }
+ 
+ template<>
+@@ -910,10 +956,7 @@ void EmitIR<IR::Opcode::VectorMinS32>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorMinS64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSelect64(code, ctx, inst, [&](auto Vmask, auto Va, auto Vb) { code.CMGT(Vmask, Vb, Va); });
+ }
+ 
+ template<>
+@@ -933,10 +976,7 @@ void EmitIR<IR::Opcode::VectorMinU32>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorMinU64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitSelect64(code, ctx, inst, [&](auto Vmask, auto Va, auto Vb) { code.CMHI(Vmask, Vb, Va); });
+ }
+ 
+ template<>
+@@ -1380,10 +1420,10 @@ void EmitIR<IR::Opcode::VectorSignExtend32>(oaknut::CodeGenerator& code, EmitCon
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorSignExtend64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp(code, ctx, inst, [&](auto& Qresult, auto& Qoperand) {
++        code.SSHR(V0.D2(), Qoperand->D2(), 63);
++        code.ZIP1(Qresult->D2(), Qoperand->D2(), V0.D2());
++    });
+ }
+ 
+ template<>
+@@ -1403,18 +1443,12 @@ void EmitIR<IR::Opcode::VectorSignedAbsoluteDifference32>(oaknut::CodeGenerator&
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorSignedMultiply16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitMultiplyUpperAndLower<16>(code, ctx, inst, [&](auto Vlower, auto Va, auto Vb) { code.SMULL(Vlower, Va, Vb); }, [&](auto Vupper, auto Va, auto Vb) { code.SMULL2(Vupper, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorSignedMultiply32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitMultiplyUpperAndLower<32>(code, ctx, inst, [&](auto Vlower, auto Va, auto Vb) { code.SMULL(Vlower, Va, Vb); }, [&](auto Vupper, auto Va, auto Vb) { code.SMULL2(Vupper, Va, Vb); });
+ }
+ 
+ template<>
+@@ -1775,18 +1809,12 @@ void EmitIR<IR::Opcode::VectorUnsignedAbsoluteDifference32>(oaknut::CodeGenerato
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorUnsignedMultiply16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitMultiplyUpperAndLower<16>(code, ctx, inst, [&](auto Vlower, auto Va, auto Vb) { code.UMULL(Vlower, Va, Vb); }, [&](auto Vupper, auto Va, auto Vb) { code.UMULL2(Vupper, Va, Vb); });
+ }
+ 
+ template<>
+ void EmitIR<IR::Opcode::VectorUnsignedMultiply32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitMultiplyUpperAndLower<32>(code, ctx, inst, [&](auto Vlower, auto Va, auto Vb) { code.UMULL(Vlower, Va, Vb); }, [&](auto Vupper, auto Va, auto Vb) { code.UMULL2(Vupper, Va, Vb); });
+ }
+ 
+ template<>
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp b/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
+index e0a53bf..943d404 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_vector_floating_point.cpp
+@@ -114,6 +114,35 @@ static void EmitThreeOpArranged(oaknut::CodeGenerator& code, EmitContext& ctx, I
+     });
+ }
+ 
++// Half-precision numbers are calculated with as single-precision ones, because
++// not all processors can do it directly. This converts one half of a vector.
++static void EmitHalfToSingle(oaknut::CodeGenerator& code, oaknut::VReg_4S Vto, oaknut::VReg_8H Vfrom, bool upper) {
++    if (upper) {
++        code.FCVTL2(Vto, Vfrom);
++    } else {
++        code.FCVTL(Vto, oaknut::VReg_4H{Vfrom.index()});
++    }
++}
++
++template<typename EmitFn>
++static void EmitHalfThreeOp(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, EmitFn emit, bool result_is_float) {
++    EmitThreeOp(code, ctx, inst, [&](auto& Qresult, auto& Qa, auto& Qb) {
++        EmitHalfToSingle(code, V0.S4(), Qa->H8(), false);
++        EmitHalfToSingle(code, V1.S4(), Qb->H8(), false);
++        EmitHalfToSingle(code, V2.S4(), Qa->H8(), true);
++        EmitHalfToSingle(code, V3.S4(), Qb->H8(), true);
++        emit(V0.S4(), V0.S4(), V1.S4());
++        emit(V2.S4(), V2.S4(), V3.S4());
++        if (result_is_float) {
++            code.FCVTN(V0.H4(), V0.S4());
++            code.FCVTN2(V0.H8(), V2.S4());
++            code.MOV(Qresult->B16(), V0.B16());
++        } else {
++            code.UZP1(Qresult->H8(), V0.H8(), V2.H8());
++        }
++    });
++}
++
+ template<size_t size, typename EmitFn>
+ static void EmitFMA(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, EmitFn emit) {
+     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+@@ -170,26 +199,7 @@ void EmitToFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst)
+     RegAlloc::Realize(Qto, Qfrom);
+     ctx.fpsr.Load();
+ 
+-    auto Vto = [&] {
+-        if constexpr (fsize == 32) {
+-            return Qto->S4();
+-        } else if constexpr (fsize == 64) {
+-            return Qto->D2();
+-        } else {
+-            static_assert(Common::always_false_v<mcl::mp::lift_value<fsize>>);
+-        }
+-    }();
+-    auto Vfrom = [&] {
+-        if constexpr (fsize == 32) {
+-            return Qfrom->S4();
+-        } else if constexpr (fsize == 64) {
+-            return Qfrom->D2();
+-        } else {
+-            static_assert(Common::always_false_v<mcl::mp::lift_value<fsize>>);
+-        }
+-    }();
+-
+-    MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
++    const auto convert = [&](auto Vto, auto Vfrom) {
+         if (rounding_mode == FP::RoundingMode::TowardsZero) {
+             if constexpr (is_signed) {
+                 if (fbits) {
+@@ -256,6 +266,32 @@ void EmitToFixed(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst)
+                 }
+             }
+         }
++    };
++
++    MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {
++        if constexpr (fsize == 16) {
++            // The numbers are saturated when they get narrow again.
++            EmitHalfToSingle(code, V0.S4(), Qfrom->H8(), false);
++            EmitHalfToSingle(code, V1.S4(), Qfrom->H8(), true);
++            convert(V0.S4(), V0.S4());
++            convert(V1.S4(), V1.S4());
++            code.MRS(Xscratch0, oaknut::SystemReg::FPSR);
++            if constexpr (is_signed) {
++                code.SQXTN(V0.H4(), V0.S4());
++                code.SQXTN2(V0.H8(), V1.S4());
++            } else {
++                code.UQXTN(V0.H4(), V0.S4());
++                code.UQXTN2(V0.H8(), V1.S4());
++            }
++            code.MSR(oaknut::SystemReg::FPSR, Xscratch0);
++            code.MOV(Qto->B16(), V0.B16());
++        } else if constexpr (fsize == 32) {
++            convert(Qto->S4(), Qfrom->S4());
++        } else if constexpr (fsize == 64) {
++            convert(Qto->D2(), Qfrom->D2());
++        } else {
++            static_assert(Common::always_false_v<mcl::mp::lift_value<fsize>>);
++        }
+     });
+ }
+ 
+@@ -266,7 +302,7 @@ static void EmitTwoOpFallbackWithoutRegAlloc(oaknut::CodeGenerator& code, EmitCo
+     const u32 fpcr = ctx.FPCR(fpcr_controlled).Value();
+     constexpr u64 stack_size = sizeof(u64) * 4;  // sizeof(u128) * 2
+ 
+-    ABI_PushRegisters(code, ABI_CALLER_SAVE & ~(1ull << Qresult.index()), stack_size);
++    ABI_PushRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+ 
+     code.MOV(Xscratch0, mcl::bit_cast<u64>(fn));
+     code.ADD(X0, SP, 0 * 16);
+@@ -277,7 +313,7 @@ static void EmitTwoOpFallbackWithoutRegAlloc(oaknut::CodeGenerator& code, EmitCo
+     code.BLR(Xscratch0);
+     code.LDR(Qresult, SP);
+ 
+-    ABI_PopRegisters(code, ABI_CALLER_SAVE & ~(1ull << Qresult.index()), stack_size);
++    ABI_PopRegisters(code, ABI_CALLER_SAVE & ~ToRegList(Qresult), stack_size);
+ }
+ 
+ template<size_t fpcr_controlled_arg_index = 1, typename Lambda>
+@@ -334,10 +370,7 @@ void EmitIR<IR::Opcode::FPVectorDiv64>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorEqual16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitHalfThreeOp(code, ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.FCMEQ(Vresult, Va, Vb); }, false);
+ }
+ 
+ template<>
+@@ -459,10 +492,20 @@ void EmitIR<IR::Opcode::FPVectorMul64>(oaknut::CodeGenerator& code, EmitContext&
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorMulAdd16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitFMA<16>(code, ctx, inst, [&](auto Va, auto Vn, auto Vm) {
++        for (const bool upper : {false, true}) {
++            EmitHalfToSingle(code, V0.S4(), Va, upper);
++            EmitHalfToSingle(code, V1.S4(), Vn, upper);
++            EmitHalfToSingle(code, V2.S4(), Vm, upper);
++            code.FMLA(V0.S4(), V1.S4(), V2.S4());
++            if (upper) {
++                code.FCVTN2(V3.H8(), V0.S4());
++            } else {
++                code.FCVTN(V3.H4(), V0.S4());
++            }
++        }
++        code.MOV(oaknut::VReg_16B{Va.index()}, V3.B16());
++    });
+ }
+ 
+ template<>
+@@ -487,10 +530,10 @@ void EmitIR<IR::Opcode::FPVectorMulX64>(oaknut::CodeGenerator& code, EmitContext
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorNeg16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp(code, ctx, inst, [&](auto& Qresult, auto& Qa) {
++        code.MOVI(V0.H8(), 0x80, LSL, 8);
++        code.EOR(Qresult->B16(), Qa->B16(), V0.B16());
++    });
+ }
+ 
+ template<>
+@@ -532,10 +575,15 @@ void EmitIR<IR::Opcode::FPVectorPairedAddLower64>(oaknut::CodeGenerator& code, E
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorRecipEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp(code, ctx, inst, [&](auto& Qresult, auto& Qa) {
++        EmitHalfToSingle(code, V0.S4(), Qa->H8(), false);
++        EmitHalfToSingle(code, V1.S4(), Qa->H8(), true);
++        code.FRECPE(V0.S4(), V0.S4());
++        code.FRECPE(V1.S4(), V1.S4());
++        code.FCVTN(V0.H4(), V0.S4());
++        code.FCVTN2(V0.H8(), V1.S4());
++        code.MOV(Qresult->B16(), V0.B16());
++    });
+ }
+ 
+ template<>
+@@ -550,10 +598,7 @@ void EmitIR<IR::Opcode::FPVectorRecipEstimate64>(oaknut::CodeGenerator& code, Em
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorRecipStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitHalfThreeOp(code, ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.FRECPS(Vresult, Va, Vb); }, true);
+ }
+ 
+ template<>
+@@ -681,10 +726,15 @@ void EmitIR<IR::Opcode::FPVectorRoundInt64>(oaknut::CodeGenerator& code, EmitCon
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorRSqrtEstimate16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitTwoOp(code, ctx, inst, [&](auto& Qresult, auto& Qa) {
++        EmitHalfToSingle(code, V0.S4(), Qa->H8(), false);
++        EmitHalfToSingle(code, V1.S4(), Qa->H8(), true);
++        code.FRSQRTE(V0.S4(), V0.S4());
++        code.FRSQRTE(V1.S4(), V1.S4());
++        code.FCVTN(V0.H4(), V0.S4());
++        code.FCVTN2(V0.H8(), V1.S4());
++        code.MOV(Qresult->B16(), V0.B16());
++    });
+ }
+ 
+ template<>
+@@ -699,10 +749,7 @@ void EmitIR<IR::Opcode::FPVectorRSqrtEstimate64>(oaknut::CodeGenerator& code, Em
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorRSqrtStepFused16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitHalfThreeOp(code, ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.FRSQRTS(Vresult, Va, Vb); }, true);
+ }
+ 
+ template<>
+@@ -754,10 +801,7 @@ void EmitIR<IR::Opcode::FPVectorToHalf32>(oaknut::CodeGenerator& code, EmitConte
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorToSignedFixed16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, true>(code, ctx, inst);
+ }
+ 
+ template<>
+@@ -772,10 +816,7 @@ void EmitIR<IR::Opcode::FPVectorToSignedFixed64>(oaknut::CodeGenerator& code, Em
+ 
+ template<>
+ void EmitIR<IR::Opcode::FPVectorToUnsignedFixed16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+-    (void)code;
+-    (void)ctx;
+-    (void)inst;
+-    ASSERT_FALSE("Unimplemented");
++    EmitToFixed<16, false>(code, ctx, inst);
+ }
+ 
+ template<>

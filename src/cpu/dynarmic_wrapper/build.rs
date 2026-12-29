@@ -4,7 +4,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn rerun_if_changed(path: &Path) {
     println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
@@ -29,10 +30,45 @@ fn build_type_windows() -> &'static str {
     }
 }
 
+/// dynarmic's code generator for ARM processors stops with "Unimplemented" for
+/// instructions that apps like Sneaky Sasquatch use. This adds them.
+const ARM64_PATCH: &str = "arm64.patch";
+
+/// Make a changed copy of dynarmic, so the original stays as it is.
+fn patched_dynarmic(original: &Path, patch: &Path) -> PathBuf {
+    let copy = PathBuf::from(env::var("OUT_DIR").unwrap()).join("dynarmic-patched");
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_folder(original, &copy);
+    let status = Command::new("patch")
+        .args(["-p1", "--forward", "-i"])
+        .arg(patch.canonicalize().unwrap())
+        .current_dir(&copy)
+        .status()
+        .expect("The program \"patch\" is needed for building iPain for ARM");
+    assert!(status.success(), "Could not apply {}", patch.display());
+    copy
+}
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else if entry.file_name() != ".git" {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn main() {
     let package_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = package_root.join("../../..");
-    let dynarmic_root = workspace_root.join("vendor/dynarmic");
+    let mut dynarmic_root = workspace_root.join("vendor/dynarmic");
+    rerun_if_changed(&package_root.join(ARM64_PATCH));
+    if env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "aarch64") {
+        dynarmic_root = patched_dynarmic(&dynarmic_root, &package_root.join(ARM64_PATCH));
+    }
 
     let mut build = cmake::Config::new(&dynarmic_root);
     build.define("DYNARMIC_FRONTENDS", "A32;A64");

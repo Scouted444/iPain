@@ -29,6 +29,20 @@ pub fn get_log_file() -> &'static File {
     &LOG_FILE
 }
 
+/// SDL's function would also write to stderr, which ends up in the log file.
+#[cfg(target_os = "android")]
+pub fn write_to_logcat(text: &str) {
+    use std::ffi::{c_char, c_int, CString};
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    const INFO: c_int = 4;
+    let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+    // SAFETY: Both are valid strings.
+    unsafe { __android_log_write(INFO, c"iPain".as_ptr(), text.as_ptr()) };
+}
+
 /// Prints a log message unconditionally. Use this for errors or warnings.
 ///
 /// The message is prefixed with the module path, so it is clear where it comes
@@ -81,7 +95,7 @@ macro_rules! echo {
 
             #[cfg(target_os = "android")]
             {
-                sdl2::log::log(&formatted_str);
+                $crate::log::write_to_logcat(&formatted_str);
             }
             #[cfg(not(target_os = "android"))]
             eprintln!("{}", formatted_str);
@@ -96,7 +110,7 @@ macro_rules! echo {
         {
             #[cfg(target_os = "android")]
             {
-                sdl2::log::log("");
+                $crate::log::write_to_logcat("");
             }
             #[cfg(not(target_os = "android"))]
             eprintln!("");

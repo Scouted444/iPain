@@ -525,7 +525,7 @@ private:
     halting_svc = svc;
     cpu->HaltExecution(HaltReasonSvc);
   }
-  void ExceptionRaised(VAddr64, Dynarmic::A64::Exception exception) override {
+  void ExceptionRaised(VAddr64 pc, Dynarmic::A64::Exception exception) override {
     using Dynarmic::A64::Exception;
     switch (exception) {
     case Exception::NoExecuteFault:
@@ -541,6 +541,8 @@ private:
     case Exception::Yield:
       break;
     default:
+      std::fprintf(stderr, "Unsupported instruction at %llx\n",
+                   (unsigned long long)pc);
       cpu->HaltExecution(HaltReasonUndefinedInstruction);
     }
   }

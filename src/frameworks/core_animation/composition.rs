@@ -216,7 +216,7 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
                 texture,
                 0,
             );
-            assert_eq!(gles.GetError(), 0);
+            log_graphics_errors(gles.as_mut());
             assert_eq!(
                 gles.CheckFramebufferStatusOES(gles11::FRAMEBUFFER_OES),
                 gles11::FRAMEBUFFER_COMPLETE_OES
@@ -370,7 +370,7 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
         gles.LoadIdentity();
         gles.BindBuffer(gles11::ARRAY_BUFFER, 0);
         gles.BindBuffer(gles11::ELEMENT_ARRAY_BUFFER, 0);
-        assert_eq!(gles.GetError(), 0);
+        log_graphics_errors(gles.as_mut());
     }
 
     // Present our rendered frame (bound to TEXTURE_2D). This copies it to the
@@ -879,4 +879,19 @@ unsafe fn upload_rgba8_pixels(gles: &mut dyn GLES, pixels: &[u8], dimensions: (u
         gles11::TEXTURE_MAG_FILTER,
         gles11::LINEAR as _,
     );
+}
+
+/// Drivers for phones complain about things that others accept, and an error can
+/// also be left from something else that was drawn. Neither is a reason for
+/// stopping the app.
+fn log_graphics_errors(gles: &mut dyn GLES) {
+    // SAFETY: This doesn't need anything but the current context.
+    let errors: Vec<u32> = std::iter::repeat_with(|| unsafe { gles.GetError() })
+        .take_while(|&error| error != 0)
+        .take(8)
+        .collect();
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if !errors.is_empty() && COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 10 {
+        log!("Warning: OpenGL errors in the compositor: {:x?}", errors);
+    }
 }

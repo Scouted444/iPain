@@ -7,15 +7,19 @@ package com.scouted444.ipain;
 
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
+import android.widget.ScrollView;
 import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
@@ -134,16 +138,66 @@ public class LibraryActivity extends IPainActivity {
             case SHOW_TEXT: {
                 String[] request = readRequest();
                 if (request.length > 0) {
-                    new AlertDialog.Builder(this)
-                        .setMessage(readEnd(new File(request[0])))
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show();
+                    showLog(readEnd(new File(request[0])) + lastEnd());
                 }
                 return true;
             }
             default:
                 return false;
         }
+    }
+
+    private void showLog(String text) {
+        AlertDialog dialog =
+                new AlertDialog.Builder(this)
+                        .setMessage(text)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .setNeutralButton(R.string.share, (view, button) -> share(text))
+                        .show();
+        // What went wrong is at the end.
+        View message = dialog.findViewById(android.R.id.message);
+        if (message != null && message.getParent().getParent() instanceof ScrollView) {
+            ScrollView scroll = (ScrollView) message.getParent().getParent();
+            scroll.post(() -> scroll.scrollTo(0, message.getBottom()));
+        } else if (message != null && message.getParent() instanceof ScrollView) {
+            ScrollView scroll = (ScrollView) message.getParent();
+            scroll.post(() -> scroll.scrollTo(0, message.getBottom()));
+        }
+    }
+
+    private void share(String text) {
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(intent, null));
+    }
+
+    /** What Android says about why the last app ended, if that wasn't normal. */
+    private String lastEnd() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "";
+        }
+        ActivityManager manager = getSystemService(ActivityManager.class);
+        for (ApplicationExitInfo info :
+                manager.getHistoricalProcessExitReasons(getPackageName(), 0, 8)) {
+            if (!info.getProcessName().endsWith(":game")) {
+                continue;
+            }
+            int reason = info.getReason();
+            if (reason == ApplicationExitInfo.REASON_EXIT_SELF) {
+                return "";
+            }
+            String name =
+                    reason == ApplicationExitInfo.REASON_LOW_MEMORY
+                            ? "not enough memory"
+                            : reason == ApplicationExitInfo.REASON_CRASH_NATIVE
+                                    ? "crash"
+                                    : "reason " + reason;
+            return "\nAndroid: " + name + ", status " + info.getStatus()
+                    + (info.getDescription() != null ? ", " + info.getDescription() : "")
+                    + ", " + info.getRss() / 1024 + " MB used\n";
+        }
+        return "";
     }
 
     /** Get the last part of a file, which is where problems are. */

@@ -51,6 +51,8 @@ mod matrix;
 mod modern;
 mod mem;
 mod metal;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod native_crash;
 mod objc;
 mod options;
 mod paths;
@@ -187,6 +189,9 @@ fn run<T: Iterator<Item = String>>(mut args: T) -> Result<(), String> {
         log!("Folder for files: {}", base_path.display());
         paths::prepopulate_user_data_dir();
     }
+
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    native_crash::install();
 
     // Panics should end up in the log file too.
     let default_hook = std::panic::take_hook();
