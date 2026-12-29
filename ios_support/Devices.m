@@ -42,6 +42,7 @@ typedef struct { NSInteger majorVersion, minorVersion, patchVersion; } NSOperati
 - (CGFloat)pixelAspectRatio { return 1; }
 @end
 @implementation UIScreen (IPMore)
+- (id)traitCollection { return [(id)[UITraitCollection class] performSelector:@selector(currentTraitCollection)]; }
 - (CGFloat)brightness { return .7; } - (void)setBrightness:(CGFloat)b {} - (BOOL)wantsSoftwareDimming { return NO; } - (void)setWantsSoftwareDimming:(BOOL)b {} - (NSInteger)overscanCompensation { return 0; } - (void)setOverscanCompensation:(NSInteger)c {} - (UIEdgeInsets)overscanCompensationInsets { return UIEdgeInsetsMake(0, 0, 0, 0); }
 - (CGPoint)convertPoint:(CGPoint)p toCoordinateSpace:(id)s { return p; } - (CGPoint)convertPoint:(CGPoint)p fromCoordinateSpace:(id)s { return p; } - (CGRect)convertRect:(CGRect)r toCoordinateSpace:(id)s { return r; } - (CGRect)convertRect:(CGRect)r fromCoordinateSpace:(id)s { return r; }
 - (UIScreen *)mirroredScreen { return nil; } - (BOOL)isCaptured { return NO; } - (id)coordinateSpace { return self; } - (id)fixedCoordinateSpace { return self; } - (id)focusedView { return nil; } - (NSTimeInterval)calibratedLatency { return 0; } - (CGFloat)currentEDRHeadroom { return 1; } - (CGFloat)potentialEDRHeadroom { return 1; }

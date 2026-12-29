@@ -570,7 +570,19 @@ P(NSInteger, leftViewMode, setLeftViewMode, 0) GET(double, minimumFontSize, mini
 P(NSInteger, rightViewMode, setRightViewMode, 0) GET(NSInteger, textAlignment, textAlignment, 0) GET_ID(textColor, textColor, nil)
 P_ID(typingAttributes, setTypingAttributes, nil)
 @end
+// How UITextView lays out its text. Only the values are kept.
+@implementation NSTextContainer
+P(CGSize, size, setSize, (CGSize){1e7, 1e7}) P(double, lineFragmentPadding, setLineFragmentPadding, 5) P(NSInteger, maximumNumberOfLines, setMaximumNumberOfLines, 0)
+P(NSInteger, lineBreakMode, setLineBreakMode, 0) P(BOOL, widthTracksTextView, setWidthTracksTextView, NO) P(BOOL, heightTracksTextView, setHeightTracksTextView, NO)
+P_COPY(exclusionPaths, setExclusionPaths, @[]) P_WEAK(layoutManager, setLayoutManager)
+- (instancetype)initWithSize:(CGSize)s { if ((self = [super init])) [self setSize:s]; return self; }
+@end
 @implementation UITextView (IPKept)
+- (NSTextContainer *)textContainer {
+    NSTextContainer *c = objc_getAssociatedObject(self, KEY(textContainer));
+    if (!c) { c = [[NSTextContainer alloc] initWithSize:self.bounds.size]; [c setWidthTracksTextView:YES]; objc_setAssociatedObject(self, KEY(textContainer), c, 1); }
+    return c;
+}
 P(BOOL, allowsEditingTextAttributes, setAllowsEditingTextAttributes, NO) P_ID(attributedText, setAttributedText, nil) P(BOOL, clearsOnInsertion, setClearsOnInsertion, NO)
 GET(NSInteger, dataDetectorTypes, dataDetectorTypes, 0) P_ID(linkTextAttributes, setLinkTextAttributes, nil) P(BOOL, isSelectable, setSelectable, YES)
 P(NSRange, selectedRange, setSelectedRange, (NSRange){}) P(UIEdgeInsets, textContainerInset, setTextContainerInset, (UIEdgeInsets){8, 0, 8, 0})

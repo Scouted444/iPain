@@ -105,6 +105,10 @@ static NSError *signedOut(void) { return error(GKErrorDomain, 6, @"The player is
 - (NSString *)gamePlayerID { return @""; } - (NSString *)teamPlayerID { return @""; } - (NSString *)alias { return @"Player"; } - (NSString *)guestIdentifier { return nil; } - (BOOL)isFriend { return NO; } - (BOOL)scopedIDsArePersistent { return NO; } + (id)anonymousGuestPlayerWithIdentifier:(NSString *)i { return [self new]; }
 - (void)loadPhotoForSize:(NSInteger)s withCompletionHandler:(ObjectDone)c { GK_LIST(c); } + (void)loadPlayersForIdentifiers:(NSArray *)i withCompletionHandler:(ListDone)c { GK_LIST(c); }
 @end
+@interface GKChallengeEventHandler : NSObject @property(nonatomic, weak) id delegate; @end
+@implementation GKChallengeEventHandler
++ (GKChallengeEventHandler *)challengeEventHandler { static GKChallengeEventHandler *h; if (!h) h = [self new]; return h; }
+@end
 @interface GKLocalPlayer : GKPlayer @property(nonatomic, copy) void (^authenticateHandler)(UIViewController *, NSError *); @end
 @implementation GKLocalPlayer
 + (GKLocalPlayer *)localPlayer { static GKLocalPlayer *p; if (!p) p = [self new]; return p; } + (GKLocalPlayer *)local { return [self localPlayer]; }

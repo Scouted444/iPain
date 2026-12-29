@@ -834,8 +834,16 @@ impl Renderer {
             texture.levels as GLint - 1,
         );
         if texture.format.alpha_only {
-            let swizzle = [gl::ZERO, gl::ZERO, gl::ZERO, gl::RED].map(|item| item as GLint);
-            gl::TexParameteriv(texture.target, gl::TEXTURE_SWIZZLE_RGBA, swizzle.as_ptr());
+            // OpenGL ES can't set all four at once. Mesa accepts it anyway, but
+            // with other drivers, all letters would be solid boxes.
+            for (component, source) in [
+                (gl::TEXTURE_SWIZZLE_R, gl::ZERO),
+                (gl::TEXTURE_SWIZZLE_G, gl::ZERO),
+                (gl::TEXTURE_SWIZZLE_B, gl::ZERO),
+                (gl::TEXTURE_SWIZZLE_A, gl::RED),
+            ] {
+                gl::TexParameteri(texture.target, component, source as GLint);
+            }
         }
     }
 
