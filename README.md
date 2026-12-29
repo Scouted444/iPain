@@ -1,16 +1,16 @@
-# <img src="res/icon.png" height="36" alt=""> iPain
+<h1><img src="docs/images/banner.webp" width="100%" alt="iPain: iPhone apps on Windows"></h1>
 
-Runs iPhone apps on Windows. Drag in an .ipa file and press Play.
+Drag in an .ipa file, press Play, and it runs in a window on your PC.
 
-![The iPain library with six apps](docs/images/library.png)
-
-| Ebbfall | Daggerfall Unity |
+| Driving in Ebbfall | Daggerfall Unity |
 |---|---|
-| ![Title screen of Ebbfall](docs/images/ebbfall.jpg) | ![Setup screen of Daggerfall Unity](docs/images/daggerfall.jpg) |
+| ![A buggy on a desert map with touch controls](docs/images/ebbfall.jpg) | ![Setup screen of Daggerfall Unity](docs/images/daggerfall.jpg) |
 
 ## Download
 
 Open the newest run on the [builds page](https://github.com/Scouted444/iPain/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) and download **iPain-windows** at the bottom. You need to be signed in to GitHub. Unzip it anywhere and start `iPain.exe`.
+
+![The iPain library with six apps](docs/images/library.png)
 
 You need a graphics card with OpenGL 3.3. Some games need 4.3.
 
@@ -39,7 +39,7 @@ If an app stops, click it in the library to see why.
 
 | Game | Result |
 |---|---|
-| [Ebbfall](https://github.com/nearbycoder/ebbfall) | Menus and story work, up to the first mission. Not tested further |
+| [Ebbfall](https://github.com/nearbycoder/ebbfall) | Playable. Only the start of the first mission was tested |
 | [Daggerfall Unity](https://github.com/Interkarma/daggerfall-unity) | Reaches setup. Going further needs the original game's files |
 | Big Tangle | Crashes at startup |
 
