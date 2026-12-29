@@ -72,6 +72,22 @@ fn numbers_in_templates() {
     assert!(glsl.contains("uvec2 ") && glsl.contains("bvec4 "), "{glsl}");
 }
 
+/// Unity puts the sampler for its shadows outside of the functions.
+#[test]
+fn global_with_arguments() {
+    let source = "
+        using namespace metal;
+        constexpr sampler shadows(address::clamp_to_edge, filter::linear, compare_func::greater_equal);
+        constant float4 tint(float2(1.0), 0.5, 1.0);
+        float half_of(float x) { return x * 0.5; }
+        float nothing() { return 0.0; }
+        fragment float4 shade(float4 p [[position]], depth2d<float, access::sample> map [[texture(0)]]) {
+            return tint * map.sample_compare(shadows, p.xy, saturate(p.z), level(0.0)) + half_of(p.x) + nothing();
+        }";
+    let glsl = translate(source, "shade").unwrap();
+    assert!(glsl.contains("sampler2DShadow"), "{glsl}");
+}
+
 #[test]
 fn errors_have_reasons() {
     let source = "fragment float4 f() { return float4(unknown_thing); }";

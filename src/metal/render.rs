@@ -660,7 +660,13 @@ impl Renderer {
             levels: levels.max(1),
         };
         if target == gl::TEXTURE_2D_MULTISAMPLE {
-            gl::TexImage2DMultisample(
+            let create = if self.is_43 {
+                // This is needed for views.
+                gl::TexStorage2DMultisample
+            } else {
+                gl::TexImage2DMultisample
+            };
+            create(
                 target,
                 samples as GLsizei,
                 format.internal,
@@ -775,7 +781,7 @@ impl Renderer {
             7 => gl::TEXTURE_3D,
             _ => return 0,
         };
-        if !self.is_43 || original.target == gl::TEXTURE_2D_MULTISAMPLE {
+        if !self.is_43 {
             return 0;
         }
         let (width, height) = original.size(level);
@@ -806,11 +812,17 @@ impl Renderer {
         };
         gl::ActiveTexture(gl::TEXTURE0);
         gl::BindTexture(target, gl_texture);
-        Self::set_texture_defaults(&texture);
+        // Those have no filters, wrapping or levels.
+        let is_multisample = target == gl::TEXTURE_2D_MULTISAMPLE;
+        if !is_multisample {
+            Self::set_texture_defaults(&texture);
+        }
         if is_stencil {
             const DEPTH_STENCIL_TEXTURE_MODE: GLenum = 0x90ea;
             const STENCIL_INDEX: GLint = 0x1901;
             gl::TexParameteri(target, DEPTH_STENCIL_TEXTURE_MODE, STENCIL_INDEX);
+        }
+        if is_stencil && !is_multisample {
             gl::TexParameteri(target, gl::TEXTURE_MIN_FILTER, gl::NEAREST as GLint);
             gl::TexParameteri(target, gl::TEXTURE_MAG_FILTER, gl::NEAREST as GLint);
         }

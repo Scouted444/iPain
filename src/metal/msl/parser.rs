@@ -589,7 +589,9 @@ impl Parser {
         }
         let ty = self.type_name()?;
         attributes.extend(self.attributes()?);
-        let is_function = matches!(self.peek(), Tok::Id(_)) && *self.peek_at(1) == Tok::Op("(");
+        let is_function = matches!(self.peek(), Tok::Id(_))
+            && *self.peek_at(1) == Tok::Op("(")
+            && self.has_parameters();
         if !is_function {
             loop {
                 let declaration = self.declarator(ty.clone())?;
@@ -666,6 +668,25 @@ impl Parser {
             body,
         }));
         Ok(())
+    }
+
+    /// Whether the parentheses after a name contain parameters. If not, it's a
+    /// variable: `constexpr sampler s(address::clamp_to_edge);`
+    fn has_parameters(&mut self) -> bool {
+        let start = self.position;
+        self.position += 2;
+        let res = self.is(")")
+            || self.is("[")
+            || self.at_type()
+                && self.type_name().is_ok()
+                && match self.peek() {
+                    Tok::Id(_) | Tok::Op("," | ")" | "[") => true,
+                    // Reference to an array
+                    Tok::Op("(") => *self.peek_at(1) == Tok::Op("&"),
+                    _ => false,
+                };
+        self.position = start;
+        res
     }
 
     fn alias(&mut self, name: Rc<str>, ty: TypeName, dimensions: Vec<Option<Expr>>) {
