@@ -79,13 +79,17 @@ pub const CLASSES: ClassExports = objc_classes! {
     }
 }
 - (CGFloat)nativeScale {
-    msg![env; this scale]
+    if crate::abi64::is_64bit() {
+        env.options.exact_scale()
+    } else {
+        1.0
+    }
 }
 - (CGRect)nativeBounds {
     let mut bounds: CGRect = msg![env; this bounds];
-    let scale: CGFloat = msg![env; this scale];
-    bounds.size.width *= scale;
-    bounds.size.height *= scale;
+    let scale: CGFloat = msg![env; this nativeScale];
+    bounds.size.width = (bounds.size.width * scale).floor();
+    bounds.size.height = (bounds.size.height * scale).floor();
     bounds
 }
 - (NSInteger)maximumFramesPerSecond {

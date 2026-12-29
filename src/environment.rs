@@ -582,6 +582,9 @@ impl Environment {
                 &options,
             )))
         };
+        if let Some(window) = &window {
+            (options.scale_hack, options.native_scale) = window.scale();
+        }
 
         let mut mem = mem::Mem::new();
 

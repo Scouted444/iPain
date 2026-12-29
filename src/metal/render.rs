@@ -18,11 +18,14 @@ use super::translate::{Dimension, SamplerRef, TextureUse};
 use super::{bitcode, metallib, translate};
 use crate::mem::{Mem, MutPtr, Ptr};
 use crate::modern::report_missing;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
 use std::rc::Rc;
 use touchHLE_gl_bindings::gl33core as gl;
 use touchHLE_gl_bindings::gl33core::types::*;
+
+mod antialias;
+mod upscale;
 
 /// Numbers of commands. These have to be the same as in `ios_support/Metal.m`.
 ///
@@ -87,6 +90,8 @@ struct Texture {
     width: u32,
     height: u32,
     levels: u32,
+    /// The texture whose content this is. That's another one for views.
+    root: u32,
 }
 impl Texture {
     fn size(&self, level: u32) -> (u32, u32) {
@@ -140,6 +145,8 @@ struct Pipeline {
     base_instance: GLint,
     blending: Vec<Blending>,
     alpha_to_coverage: bool,
+    /// Whether the shader can decide to leave out pixels
+    discards: bool,
 }
 
 struct ComputePipeline {
@@ -203,6 +210,14 @@ struct BufferBinding {
     offset: u32,
 }
 
+/// How much is done for a picture that's better than on an iPhone
+#[derive(Clone, Copy)]
+pub struct RenderSettings {
+    /// For apps that don't ask for smooth edges. 1 means not to do that.
+    pub samples: u32,
+    pub upscales_textures: bool,
+}
+
 /// The settings of a render or compute command encoder
 #[derive(Default)]
 struct RenderState {
@@ -219,15 +234,28 @@ struct RenderState {
     has_depth: bool,
     has_stencil: bool,
     size: (u32, u32),
+    /// Whether it draws to other buffers than the app thinks
+    is_smooth: bool,
 }
 
 pub struct Renderer {
+    settings: RenderSettings,
+    antialiasing: antialias::Antialiasing,
+    upscaler: upscale::Upscaler,
+    /// How often textures have changed
+    written: HashMap<u32, u64>,
+    /// Textures that have been drawn to
+    rendered: HashSet<u32>,
+    /// Textures that have been shown on the screen
+    presented: HashSet<u32>,
+    /// Samplers with linear filters, and whether they repeat textures
+    linear_samplers: HashMap<GLuint, [bool; 2]>,
     objects: HashMap<u32, Object>,
     next_id: u32,
     commit: u64,
     draw_framebuffer: GLuint,
     /// For copying
-    other_framebuffers: [GLuint; 2],
+    other_framebuffers: [GLuint; 4],
     /// For `setVertexBytes` and the like
     temporary_buffers: Vec<(GLuint, GLuint)>,
     temporary_buffers_used: usize,
@@ -236,6 +264,8 @@ pub struct Renderer {
     fetch_sampler: GLuint,
     max_anisotropy: f32,
     cube_map_arrays: bool,
+    /// Whether each sample of a pixel can have a color of its own
+    has_sample_shading: bool,
     /// Whether there's at least OpenGL 4.3
     is_43: bool,
     /// Buffers with `is_newer`
@@ -378,7 +408,7 @@ impl Args<'_> {
 
 /// All functions need the right OpenGL context to be current.
 impl Renderer {
-    pub unsafe fn new() -> Renderer {
+    pub unsafe fn new(settings: RenderSettings) -> Renderer {
         let mut vertex_array = 0;
         gl::GenVertexArrays(1, &mut vertex_array);
         gl::BindVertexArray(vertex_array);
@@ -387,8 +417,8 @@ impl Renderer {
         gl::Enable(gl::PROGRAM_POINT_SIZE);
         gl::Enable(gl::FRAMEBUFFER_SRGB);
         gl::Enable(gl::TEXTURE_CUBE_MAP_SEAMLESS);
-        let mut framebuffers = [0; 3];
-        gl::GenFramebuffers(3, framebuffers.as_mut_ptr());
+        let mut framebuffers = [0; 5];
+        gl::GenFramebuffers(5, framebuffers.as_mut_ptr());
 
         let mut extensions = 0;
         gl::GetIntegerv(gl::NUM_EXTENSIONS, &mut extensions);
@@ -415,12 +445,25 @@ impl Renderer {
             renderer.to_string_lossy()
         );
 
+        let mut max_samples = 0;
+        gl::GetIntegerv(gl::MAX_SAMPLES, &mut max_samples);
+
         let mut res = Renderer {
+            settings: RenderSettings {
+                samples: settings.samples.min(max_samples as u32),
+                ..settings
+            },
+            antialiasing: Default::default(),
+            upscaler: Default::default(),
+            written: HashMap::new(),
+            rendered: HashSet::new(),
+            presented: HashSet::new(),
+            linear_samplers: HashMap::new(),
             objects: HashMap::new(),
             next_id: 1,
             commit: 0,
             draw_framebuffer: framebuffers[0],
-            other_framebuffers: [framebuffers[1], framebuffers[2]],
+            other_framebuffers: framebuffers[1..].try_into().unwrap(),
             temporary_buffers: Vec::new(),
             temporary_buffers_used: 0,
             constant_samplers: HashMap::new(),
@@ -428,6 +471,7 @@ impl Renderer {
             max_anisotropy,
             cube_map_arrays,
             is_43: (major, minor) >= (4, 3),
+            has_sample_shading: major >= 4,
             newer_buffers: Vec::new(),
         };
         res.fetch_sampler = res.make_sampler(&SamplerSettings {
@@ -441,7 +485,20 @@ impl Renderer {
             compare: 0,
             border: 0,
         });
+        if res.settings.upscales_textures {
+            res.set_up_upscaler();
+        }
         res
+    }
+
+    fn version_of(&self, root: u32) -> u64 {
+        self.written.get(&root).copied().unwrap_or(0)
+    }
+    /// This has to be called whenever a texture changes.
+    fn count_change(&mut self, id: u32) {
+        if let Some(Object::Texture(texture)) = self.objects.get(&id) {
+            *self.written.entry(texture.root).or_default() += 1;
+        }
     }
 
     fn add(&mut self, object: Object) -> u32 {
@@ -457,8 +514,17 @@ impl Renderer {
                 gl::DeleteTextures(1, &buffer.gl_texture);
                 gl::DeleteBuffers(1, &buffer.gl_buffer);
             }
-            Some(Object::Texture(texture)) => gl::DeleteTextures(1, &texture.gl_texture),
-            Some(Object::Sampler(sampler)) => gl::DeleteSamplers(1, &sampler),
+            Some(Object::Texture(texture)) => {
+                gl::DeleteTextures(1, &texture.gl_texture);
+                self.forget_upscaled(id);
+                self.written.remove(&id);
+                self.rendered.remove(&id);
+                self.presented.remove(&id);
+            }
+            Some(Object::Sampler(sampler)) => {
+                gl::DeleteSamplers(1, &sampler);
+                self.linear_samplers.remove(&sampler);
+            }
             Some(Object::Pipeline(pipeline)) => gl::DeleteProgram(pipeline.program),
             Some(Object::ComputePipeline(pipeline)) => {
                 for program in pipeline.programs.values().flatten() {
@@ -658,6 +724,7 @@ impl Renderer {
             width,
             height,
             levels: levels.max(1),
+            root: self.next_id,
         };
         if target == gl::TEXTURE_2D_MULTISAMPLE {
             let create = if self.is_43 {
@@ -809,6 +876,7 @@ impl Renderer {
             width,
             height,
             levels,
+            root: original.root,
         };
         gl::ActiveTexture(gl::TEXTURE0);
         gl::BindTexture(target, gl_texture);
@@ -843,6 +911,7 @@ impl Renderer {
         bytes_per_row: u32,
         bytes_per_image: u32,
     ) {
+        self.count_change(id);
         let Some(Object::Texture(texture)) = self.objects.get(&id) else {
             return;
         };
@@ -1033,6 +1102,7 @@ impl Renderer {
         if texture.target != gl::TEXTURE_2D {
             return None;
         }
+        self.presented.insert(texture.root);
         // Metal always uses separate sampler objects, so none of this matters
         // for it.
         gl::ActiveTexture(gl::TEXTURE0);
@@ -1059,6 +1129,7 @@ impl Renderer {
         let Some(Object::Texture(texture)) = self.objects.get(&id) else {
             return None;
         };
+        self.presented.insert(texture.root);
         let (width, height) = (texture.width, texture.height);
         let format = (gl::RGBA, gl::UNSIGNED_BYTE, 4);
         let pixels = self.read(texture, 0, 0, [0, 0, width, height], format);
@@ -1117,11 +1188,21 @@ impl Renderer {
         gl::SamplerParameterfv(sampler, gl::TEXTURE_BORDER_COLOR, border.as_ptr());
         gl::SamplerParameterf(sampler, gl::TEXTURE_MIN_LOD, settings.min_lod);
         gl::SamplerParameterf(sampler, gl::TEXTURE_MAX_LOD, settings.max_lod.min(1000.0));
-        if settings.anisotropy > 1 && self.max_anisotropy > 1.0 {
+        if settings.min_filter == 1 && settings.mag_filter == 1 {
+            let repeats = [settings.address_modes[0], settings.address_modes[1]];
+            self.linear_samplers
+                .insert(sampler, repeats.map(|mode| mode == 2));
+        }
+        let mut anisotropy = settings.anisotropy;
+        if self.settings.upscales_textures && settings.min_filter == 1 && settings.mip_filter == 2 {
+            // Otherwise the ground gets blurry further away.
+            anisotropy = anisotropy.max(8);
+        }
+        if anisotropy > 1 && self.max_anisotropy > 1.0 {
             gl::SamplerParameterf(
                 sampler,
                 gl::TEXTURE_MAX_ANISOTROPY_EXT,
-                (settings.anisotropy as f32).min(self.max_anisotropy),
+                (anisotropy as f32).min(self.max_anisotropy),
             );
         }
         if settings.compare != 0 {
@@ -1253,7 +1334,7 @@ impl Renderer {
         let mut shaders = vec![Self::compile(gl::VERTEX_SHADER, &vertex.source)?];
         let fragment_source = match &fragment {
             Some(fragment) => &fragment.source,
-            None => "#version 330 core\nvoid main() {}\n",
+            None => &format!("{}void main() {{}}\n", translate::GLSL_HEADER),
         };
         shaders.push(Self::compile(gl::FRAGMENT_SHADER, fragment_source)?);
         for &shader in &shaders {
@@ -1351,6 +1432,7 @@ impl Renderer {
             base_instance,
             blending,
             alpha_to_coverage,
+            discards: fragment_source.contains("discard"),
         })))
     }
 
@@ -1432,6 +1514,7 @@ impl Renderer {
         if size.contains(&0) || group.contains(&0) {
             return;
         }
+        self.settle_everything();
         let commit = self.commit;
         let Some(Object::ComputePipeline(pipeline)) = self.objects.get_mut(&state.pipeline) else {
             log!("Warning: Metal dispatch without a pipeline");
@@ -1467,6 +1550,12 @@ impl Renderer {
         };
         let samplers = program.info.constant_samplers().collect();
         let written = pipeline.shader.written_buffers.clone();
+        let images: Vec<_> = (pipeline.shader.images.iter())
+            .filter_map(|image| state.textures[2].get(&image.texture).copied())
+            .collect();
+        for id in images {
+            self.count_change(id);
+        }
         self.make_constant_samplers(samplers);
         let Some(Object::ComputePipeline(pipeline)) = self.objects.get(&state.pipeline) else {
             return;
@@ -1570,6 +1659,7 @@ impl Renderer {
                 _ => (),
             }
         }
+        self.make_upscaled();
         // Otherwise things could be delayed until the next frame.
         gl::Flush();
         let error = gl::GetError();
@@ -1835,6 +1925,31 @@ impl Renderer {
     unsafe fn begin_render(&mut self, mut args: Args) -> RenderState {
         let mut state = RenderState::default();
         let target = gl::FRAMEBUFFER;
+
+        // First find out what the textures are.
+        let words = args.0;
+        let word = |at: usize| words.get(at).copied().unwrap_or(0);
+        let depth_at = 1 + word(0) as usize * 12;
+        let color: Vec<_> = (0..word(0).min(8) as usize)
+            .map(|i| (word(1 + i * 12), word(2 + i * 12)))
+            .filter(|(id, _)| *id != 0)
+            .collect();
+        let [depth, stencil] = [word(depth_at), word(depth_at + 5)];
+        let is_same = stencil == 0 || stencil == depth;
+        gl::Disable(gl::SCISSOR_TEST);
+        state.is_smooth = is_same && self.can_be_smooth(&color, depth);
+        for id in color.iter().map(|color| color.0).chain([depth, stencil]) {
+            let Some(Object::Texture(texture)) = self.objects.get(&id) else {
+                continue;
+            };
+            let root = texture.root;
+            if !state.is_smooth {
+                self.settle_texture(root);
+            }
+            if self.rendered.insert(root) {
+                self.forget_upscaled(id);
+            }
+        }
         gl::BindFramebuffer(target, self.draw_framebuffer);
         for i in 0..8 {
             gl::FramebufferTexture(target, gl::COLOR_ATTACHMENT0 + i, 0, 0);
@@ -1858,7 +1973,6 @@ impl Renderer {
                 continue;
             };
             let attachment = gl::COLOR_ATTACHMENT0 + i as GLenum;
-            Self::attach(target, attachment, texture, level, layer);
             draw_buffers[i] = attachment;
             if load == 2 {
                 clears.push((i, color, texture.format.is_integer()));
@@ -1867,6 +1981,12 @@ impl Renderer {
                 state.resolve.push((i, resolve));
             }
             state.size = texture.size(level);
+            if state.is_smooth {
+                self.attach_smooth(attachment, id, load == 1);
+            } else {
+                Self::attach(target, attachment, texture, level, layer);
+            }
+            self.count_change(id);
         }
         gl::DrawBuffers(8, draw_buffers.as_ptr());
 
@@ -1886,8 +2006,17 @@ impl Renderer {
             } else {
                 gl::DEPTH_ATTACHMENT
             };
-            Self::attach(target, attachment, texture, depth_level, depth_layer);
+            if state.is_smooth {
+                self.attach_smooth(attachment, depth, depth_load == 1);
+            } else {
+                Self::attach(target, attachment, texture, depth_level, depth_layer);
+            }
+            self.count_change(depth);
         }
+        let find = |id| match self.objects.get(&id) {
+            Some(Object::Texture(texture)) => Some(texture),
+            _ => None,
+        };
         if let Some(texture) = find(stencil).filter(|_| !state.has_stencil) {
             Self::attach(
                 target,
@@ -1942,7 +2071,11 @@ impl Renderer {
 
     unsafe fn end_render(&mut self, state: &mut RenderState) {
         gl::Disable(gl::SCISSOR_TEST);
+        if state.is_smooth {
+            self.finish_smooth();
+        }
         for (i, [id, level, layer]) in std::mem::take(&mut state.resolve) {
+            self.count_change(id);
             let Some(Object::Texture(texture)) = self.objects.get(&id) else {
                 continue;
             };
@@ -1979,6 +2112,10 @@ impl Renderer {
         from_rect: [u32; 4],
         to_rect: [u32; 4],
     ) {
+        self.count_change(to);
+        if let Some(Object::Texture(texture)) = self.objects.get(&from) {
+            self.settle_texture(texture.root);
+        }
         let (Some(Object::Texture(from)), Some(Object::Texture(to))) =
             (self.objects.get(&from), self.objects.get(&to))
         else {
@@ -2069,6 +2206,7 @@ impl Renderer {
             let samplers = pipeline.stages.iter().flat_map(StageInfo::constant_samplers);
             self.make_constant_samplers(samplers.collect());
         }
+        self.prepare_textures(state);
         let Some(Object::Pipeline(pipeline)) = self.objects.get(&state.pipeline) else {
             log!("Warning: Metal draw call without a pipeline");
             return false;
@@ -2103,6 +2241,16 @@ impl Renderer {
             gl::Enable(gl::SAMPLE_ALPHA_TO_COVERAGE);
         } else {
             gl::Disable(gl::SAMPLE_ALPHA_TO_COVERAGE);
+        }
+
+        if self.has_sample_shading {
+            if state.is_smooth && pipeline.discards {
+                // Shapes that are cut out of a texture need smooth edges too.
+                gl::Enable(gl::SAMPLE_SHADING);
+                gl::MinSampleShading(1.0);
+            } else {
+                gl::Disable(gl::SAMPLE_SHADING);
+            }
         }
 
         // Depth and stencil
@@ -2200,6 +2348,53 @@ impl Renderer {
         true
     }
 
+    fn sampler(&self, state: &RenderState, i: usize, texture_use: &TextureUse) -> GLuint {
+        match texture_use.sampler {
+            SamplerRef::None => self.fetch_sampler,
+            SamplerRef::Constant(bits) => self.constant_samplers[&bits],
+            SamplerRef::Index(index) => {
+                let id = state.samplers[i].get(&index).unwrap_or(&0);
+                match self.objects.get(id) {
+                    Some(&Object::Sampler(sampler)) => sampler,
+                    _ => self.fetch_sampler,
+                }
+            }
+        }
+    }
+
+    /// Do what's necessary before textures can be used for drawing.
+    unsafe fn prepare_textures(&mut self, state: &RenderState) {
+        let Some(Object::Pipeline(pipeline)) = self.objects.get(&state.pipeline) else {
+            return;
+        };
+        let mut depth = Vec::new();
+        let mut requests = Vec::new();
+        for (i, stage) in pipeline.stages.iter().enumerate() {
+            for (texture_use, _) in &stage.textures {
+                let id = *state.textures[i].get(&texture_use.texture).unwrap_or(&0);
+                let Some(Object::Texture(texture)) = self.objects.get(&id) else {
+                    continue;
+                };
+                if texture.format.is_depth() {
+                    depth.push(texture.root);
+                } else if self.settings.upscales_textures && texture_use.dimension == Dimension::D2 {
+                    let sampler = self.sampler(state, i, texture_use);
+                    if let Some(&repeats) = self.linear_samplers.get(&sampler) {
+                        if self.find_upscaled(id, texture.root).is_none() {
+                            requests.push((id, repeats));
+                        }
+                    }
+                }
+            }
+        }
+        for root in depth {
+            self.settle_texture(root);
+        }
+        for (id, repeats) in requests {
+            self.request_upscaled(id, repeats);
+        }
+    }
+
     unsafe fn bind_textures(&self, state: &RenderState, i: usize, textures: &[(TextureUse, u32)]) {
         for (texture_use, unit) in textures {
             gl::ActiveTexture(gl::TEXTURE0 + unit);
@@ -2217,23 +2412,16 @@ impl Renderer {
                 Dimension::D2Multisample => gl::TEXTURE_2D_MULTISAMPLE,
                 Dimension::Buffer => gl::TEXTURE_BUFFER,
             };
-            gl::BindTexture(
-                expected,
-                texture
-                    .filter(|texture| texture.target == expected)
-                    .map_or(0, |texture| texture.gl_texture),
-            );
-            let sampler = match texture_use.sampler {
-                SamplerRef::None => self.fetch_sampler,
-                SamplerRef::Constant(bits) => self.constant_samplers[&bits],
-                SamplerRef::Index(index) => {
-                    let id = state.samplers[i].get(&index).unwrap_or(&0);
-                    match self.objects.get(id) {
-                        Some(&Object::Sampler(sampler)) => sampler,
-                        _ => self.fetch_sampler,
-                    }
-                }
-            };
+            let sampler = self.sampler(state, i, texture_use);
+            let gl_texture = texture
+                .filter(|texture| texture.target == expected)
+                .map_or(0, |texture| {
+                    Some(texture)
+                        .filter(|_| self.linear_samplers.contains_key(&sampler))
+                        .and_then(|texture| self.find_upscaled(*id, texture.root))
+                        .unwrap_or(texture.gl_texture)
+                });
+            gl::BindTexture(expected, gl_texture);
             gl::BindSampler(*unit, sampler);
         }
     }

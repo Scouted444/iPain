@@ -74,6 +74,10 @@ pub trait GLES {
     /// Get some string describing the underlying driver. For OpenGL this is
     /// `GL_VENDOR`, `GL_RENDERER` and `GL_VERSION`.
     unsafe fn driver_description(&self) -> String;
+    /// Draw the texture that's currently bound with a filter that's sharper than
+    /// the usual ones, until this is called with [None]. The size is that of
+    /// the result. This is optional.
+    unsafe fn set_sharp_filter(&mut self, _size: Option<(u32, u32)>) {}
     // Generic state manipulation
     unsafe fn GetError(&mut self) -> GLenum;
     unsafe fn Enable(&mut self, cap: GLenum);

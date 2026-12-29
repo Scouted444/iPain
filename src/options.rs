@@ -38,7 +38,16 @@ pub struct Options {
     pub fullscreen: bool,
     pub device_family: Option<DeviceFamily>,
     pub initial_orientation: DeviceOrientation,
+    /// How many pixels there are per point, as a whole number for what can't
+    /// use the exact one
     pub scale_hack: NonZeroU32,
+    /// Whether that's chosen so that it fits to the screen
+    pub is_scale_automatic: bool,
+    /// See [Self::exact_scale].
+    pub native_scale: f32,
+    /// Samples per pixel for apps that don't ask for smooth edges. 1 means none.
+    pub antialiasing: u32,
+    pub upscales_textures: bool,
     /// For apps with both 32-bit and 64-bit code: use the latter.
     pub prefer_64bit: Option<bool>,
     pub deadzone: f32,
@@ -79,6 +88,10 @@ impl Default for Options {
             device_family: None,
             initial_orientation: DeviceOrientation::Portrait,
             scale_hack: NonZeroU32::new(2).unwrap(),
+            is_scale_automatic: true,
+            native_scale: 2.0,
+            antialiasing: 4,
+            upscales_textures: true,
             prefer_64bit: None,
             analog_stick_tilt_controls: true,
             deadzone: 0.1,
@@ -111,6 +124,17 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Pixels per point. This can be something like 2.88, so that the app draws
+    /// exactly as many pixels as the screen has.
+    pub fn exact_scale(&self) -> f32 {
+        // Older apps only know whole numbers.
+        if self.is_scale_automatic && crate::abi64::is_64bit() {
+            self.native_scale
+        } else {
+            self.scale_hack.get() as f32
+        }
+    }
+
     /// Parse the command-line argument syntax for an option. Returns `Ok(true)`
     /// if the option was valid and has been applied, or `Ok(false)` if the
     /// option was not recognized.
@@ -138,9 +162,31 @@ impl Options {
                 DeviceFamily::try_from(value).map_err(|_| "Invalid device family".to_string())?;
             self.device_family = Some(parsed);
         } else if let Some(value) = arg.strip_prefix("--scale-hack=") {
-            self.scale_hack = value
-                .parse()
-                .map_err(|_| "Invalid scale hack factor".to_string())?;
+            self.is_scale_automatic = value == "auto";
+            if !self.is_scale_automatic {
+                self.scale_hack = value
+                    .parse()
+                    .map_err(|_| "Invalid scale hack factor".to_string())?;
+            }
+        } else if let Some(value) = arg.strip_prefix("--antialiasing=") {
+            self.antialiasing = match value {
+                "off" => 1,
+                "2" => 2,
+                "4" => 4,
+                "8" => 8,
+                _ => return Err("Value for --antialiasing= has to be off, 2, 4 or 8".to_string()),
+            };
+        } else if let Some(value) = arg.strip_prefix("--texture-upscaling=") {
+            self.upscales_textures = match value {
+                "off" => false,
+                "on" => true,
+                _ => return Err("Value for --texture-upscaling= has to be on or off".to_string()),
+            };
+        } else if arg == "--fast-picture" {
+            self.is_scale_automatic = false;
+            self.scale_hack = NonZeroU32::new(2).unwrap();
+            self.antialiasing = 1;
+            self.upscales_textures = false;
         } else if arg == "--prefer-64bit" {
             self.prefer_64bit = Some(true);
         } else if arg == "--prefer-32bit" {

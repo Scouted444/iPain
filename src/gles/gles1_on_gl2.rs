@@ -387,10 +387,72 @@ const TEX_PARAMS: ParamTable = ParamTable(&[
 const UNSUPPORTED_TEX_PARAMS: ParamTable =
     ParamTable(&[(gl21::TEXTURE_MAX_LEVEL, ParamType::Float, 1)]);
 
+/// Compile the program for [GLES::set_sharp_filter]. It's a Catmull-Rom filter
+/// that can't make things brighter or darker than they are, because that would
+/// look like a halo.
+unsafe fn compile_sharp_filter() -> Option<GLuint> {
+    const VERTEX: &str = "#version 120
+void main() {
+    gl_Position = gl_Vertex;
+    gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;
+}";
+    const FRAGMENT: &str = "#version 120
+uniform sampler2D image;
+uniform vec2 size;
+vec4 weights(float x) {
+    return vec4(
+        ((-0.5 * x + 1.0) * x - 0.5) * x,
+        (1.5 * x - 2.5) * x * x + 1.0,
+        ((-1.5 * x + 2.0) * x + 0.5) * x,
+        (0.5 * x - 0.5) * x * x
+    );
+}
+void main() {
+    vec2 position = gl_TexCoord[0].xy * size - 0.5;
+    vec2 base = floor(position);
+    vec4 horizontal = weights(position.x - base.x), vertical = weights(position.y - base.y);
+    vec3 sum = vec3(0.0), low = vec3(1.0), high = vec3(0.0);
+    for (int y = 0; y < 4; y++) {
+        vec3 row = vec3(0.0);
+        for (int x = 0; x < 4; x++) {
+            vec2 at = clamp(base + vec2(x, y) - 0.5, vec2(0.5), size - 0.5);
+            vec3 color = texture2D(image, at / size).rgb;
+            row += color * horizontal[x];
+            if ((x == 1 || x == 2) && (y == 1 || y == 2)) {
+                low = min(low, color);
+                high = max(high, color);
+            }
+        }
+        sum += row * vertical[y];
+    }
+    gl_FragColor = vec4(clamp(sum, low, high), 1.0);
+}";
+    let program = gl21::CreateProgram();
+    for (kind, source) in [(gl21::VERTEX_SHADER, VERTEX), (gl21::FRAGMENT_SHADER, FRAGMENT)] {
+        let shader = gl21::CreateShader(kind);
+        let length = source.len() as GLint;
+        gl21::ShaderSource(shader, 1, &source.as_ptr().cast(), &length);
+        gl21::CompileShader(shader);
+        gl21::AttachShader(program, shader);
+        gl21::DeleteShader(shader);
+    }
+    gl21::LinkProgram(program);
+    let mut status = 0;
+    gl21::GetProgramiv(program, gl21::LINK_STATUS, &mut status);
+    if status == 0 {
+        log!("Warning: the sharp filter doesn't work with this graphics driver");
+        gl21::DeleteProgram(program);
+        return None;
+    }
+    Some(program)
+}
+
 pub struct GLES1OnGL2State {
     pointer_is_fixed_point: [bool; ARRAYS.len()],
     fixed_point_texture_units: HashSet<GLenum>,
     fixed_point_translation_buffers: [Vec<GLfloat>; ARRAYS.len()],
+    /// See [GLES::set_sharp_filter]. 0 if it doesn't work.
+    sharp_program: Option<GLuint>,
 }
 
 pub struct GLES1OnGL2Context {
@@ -410,6 +472,7 @@ impl GLESContext for GLES1OnGL2Context {
                 pointer_is_fixed_point: [false; ARRAYS.len()],
                 fixed_point_texture_units: HashSet::new(),
                 fixed_point_translation_buffers: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+                sharp_program: None,
             },
             is_loaded: false,
         })
@@ -678,6 +741,33 @@ impl GLES for GLES1OnGL2<'_> {
             vendor.to_string_lossy(),
             renderer.to_string_lossy()
         )
+    }
+    unsafe fn set_sharp_filter(&mut self, size: Option<(u32, u32)>) {
+        let Some((width, height)) = size else {
+            gl21::UseProgram(0);
+            return;
+        };
+        let source = [gl21::TEXTURE_WIDTH, gl21::TEXTURE_HEIGHT].map(|name| {
+            let mut value = 0;
+            gl21::GetTexLevelParameteriv(gl21::TEXTURE_2D, 0, name, &mut value);
+            value as f32
+        });
+        // The image can be turned by 90 degrees.
+        let ratio = width.max(height) as f32 / source[0].max(source[1]);
+        // It's not needed if each pixel has its place, and leaves out things if
+        // the image gets much smaller.
+        if (ratio - 1.0).abs() < 0.0005 || ratio < 0.6 {
+            return;
+        }
+        let program = *self
+            .state
+            .sharp_program
+            .get_or_insert_with(|| compile_sharp_filter().unwrap_or(0));
+        if program != 0 {
+            gl21::UseProgram(program);
+            let location = gl21::GetUniformLocation(program, c"size".as_ptr());
+            gl21::Uniform2f(location, source[0], source[1]);
+        }
     }
     // Generic state manipulation
     unsafe fn GetError(&mut self) -> GLenum {

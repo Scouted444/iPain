@@ -53,6 +53,8 @@ enum Action {
     Remove,
     CloseMessage,
     ShowThemes,
+    /// Change between the sharp picture and the fast one.
+    ChangePicture,
     CloseThemes,
     UseTheme(usize),
     /// For places where a click shouldn't do anything
@@ -88,6 +90,8 @@ struct Library {
     /// The empty home screen, because it takes a while to draw
     home: Option<Canvas>,
     theme: usize,
+    /// Whether apps look like on an iPhone, which is easier for slow computers
+    has_fast_picture: bool,
     is_choosing_theme: bool,
     /// Pictures of all themes
     previews: Vec<Canvas>,
@@ -218,6 +222,7 @@ impl Library {
             pressed: None,
             home: None,
             theme: themes::load(),
+            has_fast_picture: themes::load_picture(),
             is_choosing_theme: false,
             previews: Vec::new(),
             requests,
@@ -280,6 +285,7 @@ impl Library {
         let child = Command::new(std::env::current_exe().map_err(failed)?)
             .arg(&app.path)
             .arg("--no-error-popup")
+            .args(self.has_fast_picture.then_some("--fast-picture"))
             .env(crate::log::LOG_FILE_VARIABLE, &log)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -393,6 +399,11 @@ impl Library {
                 self.theme = i;
                 self.home = None;
                 themes::save(i);
+                Ok(())
+            }
+            Action::ChangePicture => {
+                self.has_fast_picture = !self.has_fast_picture;
+                themes::save_picture(self.has_fast_picture);
                 Ok(())
             }
             Action::Nothing => Ok(()),
@@ -763,6 +774,30 @@ impl Library {
         self.button(canvas, done, "Done", Action::CloseThemes, theme.play);
     }
 
+    fn switch(&self, canvas: &mut Canvas, rect: Rect, is_on: bool) {
+        let theme = self.theme();
+        let radius = rect.height / 2.0;
+        let line = canvas.hairline();
+        let is_outline = theme.buttons == Buttons::Outline;
+        let color = match (is_on, is_outline) {
+            (true, true) => BLACK,
+            (false, true) => WHITE,
+            (true, false) => theme.play,
+            (false, false) => mix(theme.group, theme.group_text, 0.28),
+        };
+        let edge = if is_outline { BLACK } else { mix(color, BLACK, 0.18) };
+        canvas.fill_round(rect, radius, edge, 1.0);
+        canvas.fill_round(rect.inset(line), radius - line, color, 1.0);
+        let size = rect.height - 4.0;
+        let x = if is_on { rect.x + rect.width - size - 2.0 } else { rect.x + 2.0 };
+        let knob = Rect::new(x, rect.y + 2.0, size, size);
+        if is_outline && !is_on {
+            canvas.fill_round(knob, size / 2.0, BLACK, 1.0);
+        } else {
+            canvas.fill_round(knob, size / 2.0, WHITE, 1.0);
+        }
+    }
+
     /// Text on the home screen
     fn label(&self, canvas: &mut Canvas, size: f32, text: &str, at: (f32, f32), width: f32) {
         let theme = self.theme();
@@ -1040,6 +1075,7 @@ impl Library {
             facts.push(("Made for", format!("iOS {} or later", app.minimum_os)));
         }
         if !is_encrypted {
+            facts.push(("Sharp picture", String::new()));
             let rect = Rect::new(x, y, inner, 42.0);
             if is_running {
                 self.button(canvas, rect, "Stop", Action::Stop, theme.stop);
@@ -1068,6 +1104,12 @@ impl Library {
             self.group(canvas, rect);
             for (i, (name, value)) in facts.iter().enumerate() {
                 let row = y + row_height * i as f32;
+                if value.is_empty() {
+                    let place = Rect::new(x + inner - 52.0, row + 7.0, 40.0, 20.0);
+                    self.switch(canvas, place, !self.has_fast_picture);
+                    let row = Rect::new(x, row, inner, row_height);
+                    self.buttons.push((row, Action::ChangePicture));
+                }
                 if i > 0 {
                     canvas.fill(Rect::new(x, row, inner, canvas.hairline()), theme.group_line);
                 }

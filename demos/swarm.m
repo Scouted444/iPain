@@ -32,7 +32,7 @@ static const char source[] =
 "struct Varying { float4 position [[position]]; float size [[point_size]]; float4 color; };\n"
 "vertex Varying draw(const device Particle *particles [[buffer(0)]], constant float &aspect [[buffer(1)]], uint i [[vertex_id]]) {\n"
 "	Varying v; Particle p = particles[i];\n"
-"	v.position = float4(p.position.x, p.position.y * aspect, 0, 1); v.size = 2;\n"
+"	v.position = float4(p.position.x, p.position.y * aspect, 0, 1); v.size = 3.5;\n"
 "	float s = saturate(length(p.velocity) * 30);\n"
 "	v.color = float4(mix(float3(0.1, 0.25, 0.6), float3(1.0, 0.55, 0.2), s), 1) * 0.5; return v;\n"
 "}\n"

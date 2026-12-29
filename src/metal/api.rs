@@ -10,7 +10,7 @@
 //! All objects are represented by a number. 0 always means that creating
 //! something failed, or that there is nothing.
 
-use super::render::{Renderer, SamplerSettings};
+use super::render::{RenderSettings, Renderer, SamplerSettings};
 use crate::dyld::{export_c_func, FunctionExports};
 use crate::frameworks::core_animation::ca_eagl_layer::{present_pixels, present_texture};
 use crate::frameworks::core_animation::recomposite_soon;
@@ -49,7 +49,7 @@ fn with_renderer<T: Default>(
     let mut state = env.framework_state.modern.metal.take();
     let mem: *mut Mem = &mut *env.mem;
     let wrapper = Wrapper((&mut state, mem, function));
-    let res = env.on_parent_stack_in_coroutine(move |window, _| {
+    let res = env.on_parent_stack_in_coroutine(move |window, options| {
         let (state, mem, function) = wrapper.into_inner();
         if state.is_none() {
             // The newer one is only needed for some things, like compute shaders.
@@ -79,7 +79,10 @@ fn with_renderer<T: Default>(
             let renderer = unsafe {
                 window.make_gl_context_current(&context);
                 gl::load_with(|name| window.gl_get_proc_address(name));
-                Renderer::new()
+                Renderer::new(RenderSettings {
+                    samples: options.antialiasing,
+                    upscales_textures: options.upscales_textures,
+                })
             };
             *state = Some(State {
                 context,

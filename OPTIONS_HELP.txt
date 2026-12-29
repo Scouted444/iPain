@@ -23,14 +23,27 @@ View options:
         do this. These options may be useful in that case.
 
     --scale-hack=...
-        Set a scaling factor for the window. iPain will attempt to run the
-        app with an increased internal resolution. This is a hack and there's
-        no guarantee it will work correctly for all apps.
+        Pixels per point, which decides how detailed the picture is. An iPhone 8
+        has 2.
 
-        The default is no scale hack, which is equivalent to a value of 1 (i.e.
-        a scale of 1×).
+        The default is "auto": the picture gets as many pixels as your screen
+        has, but no more than 4 per point. Otherwise, this is a natural number
+        that is at least 1. Higher numbers need a faster graphics card.
 
-        This is a natural number that is at least 1.
+    --antialiasing=...
+        Smooth edges for apps that don't ask for them: off, 2, 4 or 8. This is
+        the number of samples per pixel. The default is 4. It only has an effect
+        on apps that use Metal.
+
+    --texture-upscaling=...
+        Whether icons, letters and drawings in games get sharper edges when
+        they're shown larger than they are: on (the default) or off. Photos and
+        soft shadows stay the way they are. This is for apps that use Metal.
+
+    --fast-picture
+        The same as --scale-hack=2 --antialiasing=off --texture-upscaling=off,
+        for computers with slow graphics. In the library, it's what you get when
+        you turn off "Sharp picture".
 
 Device options:
     --device-family=...

@@ -330,6 +330,20 @@ pub fn save(index: usize) {
     }
 }
 
+fn picture_file() -> std::path::PathBuf {
+    paths::user_data_base_path().join("iPain_picture.txt")
+}
+/// Whether the fast picture has been chosen instead of the sharp one
+pub fn load_picture() -> bool {
+    std::fs::read_to_string(picture_file()).is_ok_and(|text| text.trim() == "fast")
+}
+pub fn save_picture(is_fast: bool) {
+    let text = if is_fast { "fast" } else { "sharp" };
+    if let Err(e) = std::fs::write(picture_file(), text) {
+        log!("Warning: can't save the setting: {}", e);
+    }
+}
+
 /// A number from 0 to 1 that always is the same for the same arguments
 fn random(x: i32, y: i32, seed: u32) -> f32 {
     let mut hash = (x as u32).wrapping_mul(0x8da6_b343)

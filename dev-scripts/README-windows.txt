@@ -7,6 +7,7 @@ To add an app, drag its .ipa file into the window or click "Add app".
 Click an app to select it, then press Play.
 
 "Theme" changes how the window looks.
+If a game is too slow, turn off "Sharp picture" next to it.
 
 If you had an older iPain, copy its folders "apps" and "data" into this one to
 keep your games and saves.

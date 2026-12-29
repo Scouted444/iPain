@@ -79,7 +79,9 @@ pub unsafe fn present_frame(
     gles.MatrixMode(gles11::TEXTURE);
     gles.LoadMatrixf(matrix.columns().as_ptr() as *const _);
     gles.Enable(gles11::TEXTURE_2D);
+    gles.set_sharp_filter(Some((viewport.2, viewport.3)));
     gles.DrawArrays(gles11::TRIANGLES, 0, 6);
+    gles.set_sharp_filter(None);
     // clean this up so we don't need to worry about it in e.g. Core Animation
     gles.LoadIdentity();
 

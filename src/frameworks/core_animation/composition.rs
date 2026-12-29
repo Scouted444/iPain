@@ -147,9 +147,9 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
         let screen: id = msg_class![env; UIScreen mainScreen];
         msg![env; screen bounds]
     };
-    let scale_hack: u32 = env.options.scale_hack.get();
-    let fb_width = screen_bounds.size.width as u32 * scale_hack;
-    let fb_height = screen_bounds.size.height as u32 * scale_hack;
+    let scale = env.options.exact_scale();
+    let fb_width = (screen_bounds.size.width * scale + 0.01) as u32;
+    let fb_height = (screen_bounds.size.height * scale + 0.01) as u32;
     env.framework_state.core_animation.composition.fb_height = fb_height;
     let present_frame_args = (
         env.window().viewport(),
@@ -441,7 +441,7 @@ unsafe fn composite_layer_recursive(
     }
 
     let clip_scale = (
-        env.options.scale_hack.get() as f32,
+        env.options.exact_scale(),
         env.framework_state.core_animation.composition.fb_height,
     );
     let window = env.window.as_mut().unwrap();

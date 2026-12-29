@@ -100,6 +100,20 @@ fn size_for_orientation(
         DeviceOrientation::LandscapeRight => (height * scale_hack, width * scale_hack),
     }
 }
+/// Find out how many pixels per point an app needs so that its picture has as
+/// many pixels as it gets in full screen. The first number is the next integer.
+fn automatic_scale(family: DeviceFamily, (width, height): (u32, u32)) -> (NonZeroU32, f32) {
+    // An app that's held upright looks better if it's not made for the small
+    // size it gets, so this always is about the other way around.
+    let (short_side, long_side) = family.portrait_size();
+    let fit = f32::min(
+        width.max(height) as f32 / long_side as f32,
+        width.min(height) as f32 / short_side as f32,
+    );
+    // Beyond 4, one wouldn't see much of a difference, but games get slow.
+    let fit = fit.clamp(2.0, 4.0);
+    (NonZeroU32::new((fit - 0.01).ceil() as u32).unwrap(), fit)
+}
 fn rotate_fullscreen_size(orientation: DeviceOrientation, screen_size: (u32, u32)) -> (u32, u32) {
     let (short_side, long_side) = if screen_size.0 < screen_size.1 {
         (screen_size.0, screen_size.1)
@@ -296,6 +310,7 @@ pub struct Window {
     /// [Self::rotatable_fullscreen] returns [true].
     fullscreen: bool,
     scale_hack: NonZeroU32,
+    native_scale: f32,
     internal_gl_ins: Option<Box<dyn GLESContext>>,
     splash_image: Option<Image>,
     device_family: DeviceFamily,
@@ -376,10 +391,15 @@ impl Window {
         // here, and then the app can disable it if it wants to.
         video_ctx.enable_screen_saver();
 
-        let scale_hack = options.scale_hack;
         // TODO: some apps specify their orientation in Info.plist, we could use
         // that here.
         let device_family = options.device_family.unwrap_or(DeviceFamily::iPhone);
+        let (scale_hack, native_scale) = if options.is_scale_automatic {
+            let screen = video_ctx.display_bounds(0).map_or((0, 0), |rect| rect.size());
+            automatic_scale(device_family, screen)
+        } else {
+            (options.scale_hack, options.scale_hack.get() as f32)
+        };
         let device_orientation = options.initial_orientation;
         let fullscreen = options.fullscreen;
 
@@ -479,6 +499,7 @@ impl Window {
             viewport_y_offset: 0,
             fullscreen,
             scale_hack,
+            native_scale,
             internal_gl_ins: None,
             splash_image: launch_image,
             device_family,
@@ -1751,6 +1772,11 @@ impl Window {
         let x = (screen_width - scaled_width) / 2;
         let y = (screen_height - scaled_height) / 2;
         (x, y, scaled_width, scaled_height)
+    }
+
+    /// See [Options::scale_hack] and [Options::native_scale].
+    pub fn scale(&self) -> (NonZeroU32, f32) {
+        (self.scale_hack, self.native_scale)
     }
 
     /// Special offset to add to y co-ordinates, only when drawing to screen.

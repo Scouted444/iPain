@@ -99,6 +99,9 @@ impl TextureKind {
     }
 }
 
+/// What shaders that aren't translated begin with
+pub const GLSL_HEADER: &str = "#version 330 core\n";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SamplerRef {
     /// Texture is only read or measured

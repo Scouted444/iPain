@@ -18,6 +18,8 @@ You need a graphics card with OpenGL 3.3. Some games need 4.3.
 
 The **Theme** button changes how the library looks. There are eight themes.
 
+Games are drawn with as many pixels as your screen has, with smooth edges and sharper icons and letters. If a game is too slow for your graphics card, turn off **Sharp picture** next to it.
+
 ## Controls
 
 The left mouse button is your finger and the wheel scrolls. F11 or Alt+Enter switches to full screen.
