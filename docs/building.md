@@ -70,4 +70,6 @@ A 64-bit app sees its memory between 4 and 8 GB. Inside iPain the same memory is
 - `src/gles/es.rs` makes OpenGL ES 3.2 look like desktop OpenGL. To test that on Linux, set `IPAIN_OPENGL_ES=1` and `SDL_VIDEO_X11_FORCE_EGL=1`.
 - `IPAIN_HANDHELD=2.3` makes the library look like on a handheld whose screen has that many pixels per point.
 
-An update can only be installed if it has the same signature as the old version. Set `IPAIN_KEYSTORE` to the file with the key.
+An update can only be installed if it has the same signature as the old version. Set `IPAIN_KEYSTORE` to the file with the key. GitHub Actions takes it from the secret `ANDROID_KEYSTORE`, as Base64.
+
+When a release is published, GitHub Actions attaches the files for Windows and Android to it if they are missing.

@@ -38,6 +38,6 @@ jobs:
           path: target/iPain-windows/
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" target/iPain-windows.zip --generate-notes
+        run: dev-scripts/attach-to-release.sh target/iPain-windows.zip windows.zip
         env:
           GH_TOKEN: ${{ github.token }}

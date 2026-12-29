@@ -3,7 +3,11 @@ name: Android build
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -43,3 +47,14 @@ jobs:
         with:
           name: iPain-android
           path: target/iPain-android.apk
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ -n "$KEY" ]; then
+            dev-scripts/attach-to-release.sh target/iPain-android.apk android.apk
+          else
+            echo "::warning::Set the secret ANDROID_KEYSTORE. Without it, the app would have the wrong signature, so it isn't attached."
+          fi
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE }}
+          GH_TOKEN: ${{ github.token }}

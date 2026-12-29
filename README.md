@@ -8,9 +8,9 @@ Drag in an .ipa file, press Play, and it runs in a window on your PC.
 
 ## Download
 
-Get **iPain-windows.zip** from the [latest release](https://github.com/Scouted444/iPain/releases/latest). Unzip it anywhere and start `iPain.exe`.
+Get the file that ends in **windows.zip** from the [latest release](https://github.com/Scouted444/iPain/releases/latest). Unzip it anywhere and start `iPain.exe`.
 
-On Android, get **iPain-android.apk** from the same page and open it. See [Android](#android).
+On Android, get the one that ends in **android.apk** from the same page and open it. See [Android](#android).
 
 Updating? Copy the `apps` and `data` folders from your old iPain into the new one to keep your games and saves.
 
