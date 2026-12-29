@@ -424,6 +424,11 @@ Type mismatch when sending message {} to {:?}!
                                 let _ = msg;
                             }
                         }
+                        let host_imp = *host_imp;
+                        if from_app {
+                            let is_plain = name == "NSObject";
+                            env.objc.note_host_method(orig_class, selector, is_plain);
+                        }
                         host_imp.call_from_guest(env)
                     }
                     // We can't create a new stack frame, because that would
@@ -444,6 +449,31 @@ Type mismatch when sending message {} to {:?}!
                             if let Some(&types) = guest_method_signatures.get(&selector) {
                                 let types = env.mem.cstr_at(types);
                                 crate::abi64::fix_float_arguments(&mut env.cpu, types);
+                            }
+                        }
+                        if from_app && super2.is_none() {
+                            let is_ready = match env
+                                .objc
+                                .get_host_object(receiver)
+                                .and_then(|object| object.as_any().downcast_ref())
+                            {
+                                // `+initialize` could still have to be called.
+                                Some(super::ClassHostObject {
+                                    is_initialized,
+                                    swift_initializer,
+                                    ..
+                                }) => {
+                                    *is_initialized == InitializationStatus::Initialized
+                                        && swift_initializer.is_none()
+                                }
+                                None => true,
+                            };
+                            if is_ready {
+                                env.objc.method_cache.insert(
+                                    orig_class.to_bits(),
+                                    selector.to_ptr().to_bits(),
+                                    guest_imp.addr_without_thumb_bit(),
+                                );
                             }
                         }
                         if from_app {

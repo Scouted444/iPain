@@ -91,6 +91,7 @@ extern "C" {
     pub fn touchHLE_DynarmicWrapper_run_or_step(
         cpu: *mut touchHLE_DynarmicWrapper,
         mem: *mut touchHLE_Mem,
+        fast_calls: *const std::ffi::c_void,
         ticks: Option<&mut u64>,
     ) -> i32;
 

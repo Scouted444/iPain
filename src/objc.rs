@@ -21,6 +21,7 @@
 use crate::dyld::{export_c_func, export_c_func_aliased, ConstantExports, FunctionExports, HostConstant, HostDylib};
 use crate::objc::messages::ThreadInitializer;
 use crate::MutexId;
+use crate::fast_calls::AddressMap;
 use std::collections::{HashMap, HashSet};
 
 mod arc;
@@ -34,7 +35,7 @@ pub mod runtime;
 mod selectors;
 mod synchronization;
 
-pub use arc::{begin_dealloc, construct_cxx_members};
+pub use arc::{begin_dealloc, construct_cxx_members, create_pending_pools};
 pub use classes::{objc_classes, objc_getClass, Class, ClassExports, ClassTemplate};
 pub use messages::{
     autorelease, msg, msg_class, msg_send, msg_send_no_initialize, msg_send_no_type_checking,
@@ -80,7 +81,7 @@ pub struct ObjC {
     /// Mapping of known (guest) object pointers to their host objects.
     ///
     /// If an object isn't in this map, we will consider it not to exist.
-    objects: HashMap<id, HostObjectEntry>,
+    objects: AddressMap<id, HostObjectEntry>,
 
     /// Known classes.
     ///
@@ -108,6 +109,10 @@ pub struct ObjC {
     /// Whether the message that's about to be sent comes from the app itself.
     message_from_app: bool,
 
+    pub(crate) method_cache: crate::fast_calls::MethodCache,
+    /// By thread ID. There are only entries for threads that need it.
+    pub(crate) threads: Vec<arc::ThreadState>,
+
     /// ARC state (weak references etc).
     arc: arc::State,
     runtime: runtime::State,
@@ -119,13 +124,15 @@ impl ObjC {
     pub fn new() -> ObjC {
         ObjC {
             selectors: HashMap::new(),
-            objects: HashMap::new(),
+            objects: AddressMap::default(),
             classes: HashMap::new(),
             pending_categories: HashMap::new(),
             sync_mutexes: HashMap::new(),
             initializer_threads: HashMap::new(),
             message_type_info: None,
             message_from_app: false,
+            method_cache: crate::fast_calls::MethodCache::new(),
+            threads: Vec::new(),
             resolved_methods: HashSet::new(),
             load_methods: Vec::new(),
             arc: Default::default(),

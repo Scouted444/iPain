@@ -7,6 +7,7 @@
 
 use super::ca_layer::CALayerHostObject;
 use crate::frameworks::core_graphics::{CGPoint, CGRect};
+use crate::gles::gles11_raw::types::GLuint;
 use crate::objc::{id, msg, msg_class, nil, objc_classes, Class, ClassExports};
 use crate::Environment;
 
@@ -134,5 +135,14 @@ pub fn get_pixels_vec_for_presenting(env: &mut Environment, layer: id) -> Vec<u8
 pub fn present_pixels(env: &mut Environment, layer: id, pixels: Vec<u8>, width: u32, height: u32) {
     let host_obj = env.objc.borrow_mut::<CALayerHostObject>(layer);
     host_obj.presented_pixels = Some((pixels, width, height));
+    host_obj.presented_texture = None;
     host_obj.gles_texture_is_up_to_date = false;
+}
+
+/// For use by Metal: like [present_pixels], but with a texture that the
+/// compositor's OpenGL context has access to. Its first row is at the top.
+pub fn present_texture(env: &mut Environment, layer: id, texture: GLuint) {
+    let host_obj = env.objc.borrow_mut::<CALayerHostObject>(layer);
+    host_obj.presented_pixels = None;
+    host_obj.presented_texture = Some(texture);
 }

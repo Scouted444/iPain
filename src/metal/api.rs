@@ -12,17 +12,22 @@
 
 use super::render::{Renderer, SamplerSettings};
 use crate::dyld::{export_c_func, FunctionExports};
-use crate::frameworks::core_animation::ca_eagl_layer::present_pixels;
+use crate::frameworks::core_animation::ca_eagl_layer::{present_pixels, present_texture};
+use crate::frameworks::core_animation::recomposite_soon;
 use crate::mem::{ConstPtr, ConstVoidPtr, Mem, MutPtr};
 use crate::modern::report_missing;
 use crate::objc::id;
-use crate::window::{GLContext, GLVersion};
+use crate::window::{GLContext, GLVersion, Window};
+use crate::gles::present::FpsCounter;
 use crate::Environment;
 use touchHLE_gl_bindings::gl33core as gl;
 
 pub struct State {
     context: GLContext,
+    /// Whether the context for the user interface can use our textures
+    is_shared: bool,
     renderer: Renderer,
+    fps_counter: Option<FpsCounter>,
 }
 
 /// Call a function with the OpenGL context for Metal being current. Returns the
@@ -48,11 +53,21 @@ fn with_renderer<T: Default>(
         let (state, mem, function) = wrapper.into_inner();
         if state.is_none() {
             // The newer one is only needed for some things, like compute shaders.
-            let context = match window
-                .create_gl_context(GLVersion::GL43Core)
-                .or_else(|_| window.create_gl_context(GLVersion::GL33Core))
-            {
-                Ok(context) => context,
+            let create = |window: &mut Window, is_shared: bool| {
+                if is_shared {
+                    std::mem::drop(window.make_internal_gl_ctx_current());
+                }
+                window.set_share_with_current_context(is_shared);
+                let context = window
+                    .create_gl_context(GLVersion::GL43Core)
+                    .or_else(|_| window.create_gl_context(GLVersion::GL33Core));
+                window.set_share_with_current_context(false);
+                context.map(|context| (context, is_shared))
+            };
+            // Some graphics drivers can't share between such different contexts.
+            let created = create(window, true).or_else(|_| create(window, false));
+            let (context, is_shared) = match created {
+                Ok(created) => created,
                 Err(e) => {
                     report_missing(format!(
                         "Metal needs OpenGL 3.3, but this computer's graphics driver doesn't \
@@ -66,7 +81,12 @@ fn with_renderer<T: Default>(
                 gl::load_with(|name| window.gl_get_proc_address(name));
                 Renderer::new()
             };
-            *state = Some(State { context, renderer });
+            *state = Some(State {
+                context,
+                is_shared,
+                renderer,
+                fps_counter: None,
+            });
         }
         let state = state.as_mut().unwrap();
         // SAFETY: Nothing else can access the memory in the meantime.
@@ -333,6 +353,25 @@ fn _ipm_commit(env: &mut Environment, commands: ConstPtr<u32>, count: u32) {
 
 /// Make a texture the content of a layer.
 fn _ipm_present(env: &mut Environment, texture: u32, layer: id) {
+    recomposite_soon(env);
+    if env.options.print_fps {
+        if let Some(state) = &mut env.framework_state.modern.metal {
+            state
+                .fps_counter
+                .get_or_insert_with(FpsCounter::start)
+                .count_frame(format_args!("Metal"));
+        }
+    }
+    let state = env.framework_state.modern.metal.as_ref();
+    if state.is_some_and(|state| state.is_shared) {
+        let shared = with_renderer(env, |renderer, _| unsafe {
+            renderer.share_for_presenting(texture)
+        });
+        if let Some(texture) = shared {
+            present_texture(env, layer, texture);
+            return;
+        }
+    }
     let result = with_renderer(env, |renderer, _| unsafe {
         renderer.read_for_presenting(texture)
     });

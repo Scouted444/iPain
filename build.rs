@@ -106,6 +106,13 @@ pub fn main() {
         // but sdl2 still depends on it
         println!("cargo::rustc-link-lib=advapi32");
 
+        // See src/bin.rs
+        let exports = package_root.join("res/exports.def");
+        rerun_if_changed(&exports);
+        if std::env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
+            println!("cargo::rustc-link-arg-bins={}", exports.display());
+        }
+
         // Icon and version of the .exe file
         rerun_if_changed(&package_root.join("res/icon.ico"));
         winresource::WindowsResource::new()

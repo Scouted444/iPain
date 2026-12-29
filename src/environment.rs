@@ -108,6 +108,8 @@ pub struct Environment {
     /// Loaded binaries. Index `0` is always the app binary, other entries are
     /// dynamic libraries.
     pub bins: Vec<mach_o::MachO>,
+    /// Where the last one of [Self::bins] ends
+    code_end: u32,
     pub objc: NullableBox<objc::ObjC>,
     pub dyld: NullableBox<dyld::Dyld>,
     pub cpu: NullableBox<cpu::Cpu>,
@@ -819,6 +821,7 @@ impl Environment {
             window,
             openal_manager: NullableBox::new(OpenALManager::new()?),
             mem: NullableBox::new(mem),
+            code_end: bins.iter().map(|bin| bin.last_segment_end).max().unwrap_or(0),
             bins,
             objc: NullableBox::new(objc),
             dyld: NullableBox::new(dyld),
@@ -1053,6 +1056,7 @@ impl Environment {
             openal_manager: NullableBox::null(),
             mem: NullableBox::null(),
             bins: Vec::new(),
+            code_end: 0,
             objc: NullableBox::null(),
             dyld: NullableBox::null(),
             cpu: NullableBox::null(),
@@ -1820,8 +1824,7 @@ impl Environment {
         // They are loaded one after another, and everything else that has code
         // usually comes later. This happens for every call to the emulator, so
         // it's worth it to be quick.
-        let end = self.bins.iter().map(|bin| bin.last_segment_end).max();
-        address < end.unwrap_or(0)
+        address < self.code_end
             && self.bins.iter().any(|bin| {
                 bin.info64.as_ref().is_some_and(|info| {
                     (info.load_addr..bin.last_segment_end).contains(&address)
@@ -1974,9 +1977,22 @@ impl Environment {
                 .remaining_ticks
                 .is_none_or(|remaining_ticks| remaining_ticks > 0)
             {
-                let state = self
-                    .cpu
-                    .run_or_step(&mut self.mem, self.remaining_ticks.as_mut());
+                let fast_calls = crate::abi64::is_64bit().then(|| {
+                    crate::fast_calls::Context::new(
+                        self.dyld.fast_call_kinds(),
+                        self.code_end,
+                        // SAFETY: The CPU emulation accesses it anyway.
+                        unsafe { self.mem.direct_memory_access_ptr() }.cast(),
+                        self.mem.null_segment_size(),
+                        self.current_thread,
+                        &mut self.objc,
+                    )
+                });
+                let state = self.cpu.run_or_step(
+                    &mut self.mem,
+                    fast_calls.as_ref(),
+                    self.remaining_ticks.as_mut(),
+                );
 
                 match self.handle_cpu_state(state) {
                     ThreadNextAction::Continue => {

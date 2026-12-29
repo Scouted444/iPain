@@ -355,6 +355,15 @@ impl Mem {
         self.bytes.cast()
     }
 
+    /// Make the null segment inaccessible for everything. This is what the CPU
+    /// emulation needs to notice accesses to it in 64-bit mode.
+    pub fn protect_null_segment(&mut self) {
+        let size = self.null_segment_size as usize;
+        if size != 0 {
+            unsafe { crate::mem::host::protect_memory(self.bytes.cast(), size).unwrap() };
+        }
+    }
+
     fn bytes(&self) -> &Bytes {
         unsafe { &*self.bytes }
     }

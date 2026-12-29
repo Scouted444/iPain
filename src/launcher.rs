@@ -11,10 +11,12 @@
 
 mod canvas;
 mod library;
+mod themes;
 
 use crate::image::Image;
 use canvas::{mix, Canvas, Color, Fonts, Picture, Rect};
-use library::{App, LastRun, Verdict};
+use library::{App, LastRun};
+use themes::{Background, Buttons, Labels, Theme, THEMES};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
@@ -23,25 +25,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
 
-// The home screen has the blue of the phone in iPain's icon, and the bar and
-// the sheet look like the ones that apps had in the time of such phones.
-const HOME_TOP: Color = (58, 116, 189);
-const HOME_BOTTOM: Color = (22, 52, 104);
-const LABEL_SHADOW: Color = (13, 32, 68);
-const BAR_TOP: Color = (178, 191, 208);
-const BAR_BOTTOM: Color = (108, 131, 161);
-const BAR_LINE: Color = (43, 57, 78);
-const STEEL: Color = (84, 111, 148);
-const SHEET: Color = (203, 210, 219);
-const SHEET_STRIPE: Color = (197, 204, 214);
-const SHEET_TEXT: Color = (64, 76, 98);
-const ROW_LINE: Color = (171, 175, 181);
-const ROW_VALUE: Color = (50, 79, 133);
 const WHITE: Color = (255, 255, 255);
-const TEXT: Color = (20, 22, 26);
-const GREEN: Color = (66, 145, 46);
-const RED: Color = (178, 44, 32);
-const GREY: Color = (138, 146, 158);
+const BLACK: Color = (0, 0, 0);
 
 const BAR_HEIGHT: f32 = 48.0;
 const MESSAGE_HEIGHT: f32 = 38.0;
@@ -53,6 +38,10 @@ const LARGE_ICON: f32 = 88.0;
 const ICON_RADIUS: f32 = 0.175;
 /// Space around the icons on the home screen
 const MARGIN: f32 = 18.0;
+/// Size of the pictures of themes, and of the window that shows them
+const PREVIEW: (f32, f32) = (164.0, 100.0);
+const PREVIEW_STEP: (f32, f32) = (182.0, 138.0);
+const CHOOSER: (f32, f32) = (182.0 * 3.0 + 22.0, 138.0 * 3.0 + 22.0);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Action {
@@ -63,6 +52,11 @@ enum Action {
     ShowLog,
     Remove,
     CloseMessage,
+    ShowThemes,
+    CloseThemes,
+    UseTheme(usize),
+    /// For places where a click shouldn't do anything
+    Nothing,
 }
 
 enum Request {
@@ -93,6 +87,10 @@ struct Library {
     pressed: Option<Action>,
     /// The empty home screen, because it takes a while to draw
     home: Option<Canvas>,
+    theme: usize,
+    is_choosing_theme: bool,
+    /// Pictures of all themes
+    previews: Vec<Canvas>,
     requests: Sender<Request>,
     responses: Receiver<Response>,
 }
@@ -195,39 +193,6 @@ fn list_missing(missing: &[String], shown: usize) -> String {
     text
 }
 
-/// The home screen without apps: iPain's icon has round squares on blue, and
-/// so does this, but large and faint.
-fn draw_home(canvas: &mut Canvas) {
-    let (width, height) = canvas.size();
-    let all = Rect::new(0.0, 0.0, width, height);
-    canvas.gradient(all, 0.0, HOME_TOP, HOME_BOTTOM, 1.0);
-    let (size, step) = (196.0, 232.0);
-    let line = canvas.hairline();
-    for column in 0..=(width / step) as usize {
-        for row in 0..=(height / step + 1.0) as usize {
-            // Every second column is lower, or it would look like a table.
-            let offset = if column % 2 == 0 { -150.0 } else { -34.0 };
-            let x = column as f32 * step - 56.0;
-            let square = Rect::new(x, row as f32 * step + offset, size, size);
-            let strength = [0.05, 0.085, 0.035][(column * 2 + row) % 3];
-            canvas.fill_round(square, size * ICON_RADIUS, WHITE, strength);
-            let inner = Rect::new(x, square.y + line, size, size);
-            canvas.fill_round(inner, size * ICON_RADIUS, HOME_BOTTOM, 0.10);
-        }
-    }
-    // A bit of noise, so that the gradient doesn't have visible steps
-    let mut noise = 0x2545_f491_u32;
-    for pixel in canvas.pixels.chunks_exact_mut(4) {
-        noise ^= noise << 13;
-        noise ^= noise >> 17;
-        noise ^= noise << 5;
-        let change = [-2, -1, 0, 0, 1, 2, 1, -1][(noise >> 13) as usize % 8];
-        for channel in &mut pixel[..3] {
-            *channel = channel.saturating_add_signed(change);
-        }
-    }
-}
-
 impl Library {
     fn new() -> Library {
         let (requests, receiver) = std::sync::mpsc::channel();
@@ -252,6 +217,9 @@ impl Library {
             buttons: Vec::new(),
             pressed: None,
             home: None,
+            theme: themes::load(),
+            is_choosing_theme: false,
+            previews: Vec::new(),
             requests,
             responses,
         }
@@ -413,6 +381,21 @@ impl Library {
                 self.message = None;
                 Ok(())
             }
+            Action::ShowThemes => {
+                self.is_choosing_theme = true;
+                Ok(())
+            }
+            Action::CloseThemes => {
+                self.is_choosing_theme = false;
+                Ok(())
+            }
+            Action::UseTheme(i) => {
+                self.theme = i;
+                self.home = None;
+                themes::save(i);
+                Ok(())
+            }
+            Action::Nothing => Ok(()),
         };
         if let Err(e) = result {
             self.message = Some(e);
@@ -488,39 +471,90 @@ impl Library {
             }
     }
 
+    fn theme(&self) -> &'static Theme {
+        &THEMES[self.theme]
+    }
+
     fn button(&mut self, canvas: &mut Canvas, rect: Rect, text: &str, action: Action, base: Color) {
-        let hover = rect.contains(self.mouse);
+        let hover = rect.contains(self.mouse) && self.action_at_is_allowed(action);
         let pressed = hover && self.pressed == Some(action);
-        let base = match (pressed, hover) {
-            (true, _) => mix(base, (0, 0, 0), 0.28),
-            (_, true) => mix(base, WHITE, 0.10),
-            _ => base,
-        };
         let line = canvas.hairline();
-        let radius = if rect.height > 36.0 { 8.0 } else { 5.0 };
-        // It's pressed into what's around it, so there's light on the lower edge.
-        let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
-        canvas.fill_round(below, radius, WHITE, 0.45);
-        canvas.fill_round(rect, radius, mix(base, (0, 0, 0), 0.45), 1.0);
-        let inner = rect.inset(line);
-        let light = mix(base, WHITE, if pressed { 0.05 } else { 0.38 });
-        canvas.gradient(inner, radius - line, light, base, 1.0);
-        let half = Rect::new(
-            inner.x,
-            inner.y + inner.height / 2.0,
-            inner.width,
-            inner.height / 2.0,
-        );
-        canvas.fill_round(half, radius - line, mix(base, (0, 0, 0), 0.5), 0.13);
+        let is_large = rect.height > 36.0;
+        let radius = if is_large { 8.0 } else { 5.0 };
+        let mut text_color = WHITE;
+        let mut text_shadow = None;
+        let style = self.theme().buttons;
+        if style == Buttons::Outline {
+            // Like buttons on early computers with a mouse: black if pressed
+            let (fill, ink) = if pressed { (BLACK, WHITE) } else { (WHITE, BLACK) };
+            if is_large || hover {
+                canvas.fill_round(rect, radius + 2.0, BLACK, 1.0);
+                canvas.fill_round(rect.inset(line * 2.0), radius, fill, 1.0);
+            } else {
+                canvas.bordered(rect, radius, fill, BLACK);
+            }
+            text_color = ink;
+        } else {
+            let base = match (pressed, hover) {
+                (true, _) => mix(base, BLACK, 0.28),
+                (_, true) => mix(base, WHITE, 0.10),
+                _ => base,
+            };
+            let inner = rect.inset(line);
+            let half = Rect::new(
+                inner.x,
+                inner.y + inner.height / 2.0,
+                inner.width,
+                inner.height / 2.0,
+            );
+            match style {
+                Buttons::Glossy => {
+                    // It's pressed into what's around it, so there's light on the
+                    // lower edge.
+                    let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
+                    let is_bar = rect.y + rect.height <= BAR_HEIGHT;
+                    let around = if is_bar { self.theme().bar_bottom } else { self.theme().sheet };
+                    let light = mix(around, WHITE, 0.45);
+                    canvas.fill_round(below, radius, light, 0.8);
+                    canvas.fill_round(rect, radius, mix(base, BLACK, 0.45), 1.0);
+                    let light = mix(base, WHITE, if pressed { 0.05 } else { 0.38 });
+                    canvas.gradient(inner, radius - line, light, base, 1.0);
+                    canvas.fill_round(half, radius - line, mix(base, BLACK, 0.5), 0.13);
+                    text_shadow = Some(mix(base, BLACK, 0.5));
+                }
+                Buttons::Glass => {
+                    canvas.fill_round(rect, 4.0, mix(base, BLACK, 0.5), 1.0);
+                    canvas.fill_round(inner, 3.5, mix(base, WHITE, 0.62), 1.0);
+                    let core = inner.inset(line);
+                    let (upper, lower) = (mix(base, WHITE, 0.46), mix(base, WHITE, 0.24));
+                    canvas.gradient(core, 3.0, upper, lower, 1.0);
+                    let half = Rect::new(
+                        core.x,
+                        core.y + core.height / 2.0,
+                        core.width,
+                        core.height / 2.0,
+                    );
+                    canvas.gradient(half, 2.0, base, mix(base, WHITE, 0.22), 1.0);
+                    text_shadow = Some(mix(base, BLACK, 0.45));
+                }
+                Buttons::Flat => canvas.fill_round(rect, radius - 1.0, base, 1.0),
+                Buttons::Outline => unreachable!(),
+            }
+        }
 
         let font = &self.fonts.bold;
-        let size = if rect.height > 36.0 { 16.0 } else { 12.5 } * self.fonts.size_factor;
+        let size = if is_large { 16.0 } else { 12.5 } * self.fonts.size_factor;
         let height = canvas.measure(font, size, text, rect.width).1;
         let y = rect.y + (rect.height - height) / 2.0;
-        for (y, color) in [(y - 1.0, mix(base, (0, 0, 0), 0.5)), (y, WHITE)] {
-            canvas.text(font, size, text, (rect.x, y), rect.width, true, color, 1);
+        if let Some(shadow) = text_shadow {
+            canvas.text(font, size, text, (rect.x, y - 1.0), rect.width, true, shadow, 1);
         }
+        canvas.text(font, size, text, (rect.x, y), rect.width, true, text_color, 1);
         self.buttons.push((rect, action));
+    }
+    /// While themes are being chosen, everything else can't be used.
+    fn action_at_is_allowed(&self, action: Action) -> bool {
+        !self.is_choosing_theme || matches!(action, Action::CloseThemes)
     }
 
     fn draw(&mut self, canvas: &mut Canvas) {
@@ -531,7 +565,7 @@ impl Library {
             |home: &Canvas| (home.width, home.height) == (canvas.width, canvas.height);
         if !self.home.as_ref().is_some_and(is_right_size) {
             let mut home = Canvas::new(canvas.width, canvas.height, canvas.scale);
-            draw_home(&mut home);
+            self.theme().draw_background(&mut home);
             self.home = Some(home);
         }
         canvas
@@ -540,39 +574,16 @@ impl Library {
         self.draw_icons(canvas);
         self.draw_sheet(canvas);
 
-        // Bar at the top
+        let theme = self.theme();
         let line = canvas.hairline();
-        let bar = Rect::new(0.0, 0.0, width, BAR_HEIGHT);
-        canvas.shadow(bar, 0.0, 7.0, LABEL_SHADOW, 0.7);
-        canvas.gradient(bar, 0.0, BAR_TOP, BAR_BOTTOM, 1.0);
-        canvas.fill(Rect::new(0.0, 0.0, width, line), mix(BAR_TOP, WHITE, 0.5));
-        canvas.fill(Rect::new(0.0, BAR_HEIGHT - line, width, line), BAR_LINE);
         self.buttons
             .retain(|(rect, _)| rect.y + rect.height > BAR_HEIGHT);
-        let title_size = 20.0 * size;
-        let title_height = canvas
-            .measure(&self.fonts.bold, title_size, "iPain", width)
-            .1;
-        let y = (BAR_HEIGHT - title_height) / 2.0;
-        for (y, color) in [(y - 1.0, (62, 80, 108)), (y, WHITE)] {
-            canvas.text(
-                &self.fonts.bold,
-                title_size,
-                "iPain",
-                (0.0, y),
-                width,
-                true,
-                color,
-                1,
-            );
-        }
-        self.button(
-            canvas,
-            Rect::new(10.0, 9.0, 84.0, 30.0),
-            "Add app",
-            Action::Add,
-            STEEL,
-        );
+        self.draw_bar(canvas, theme, width, 20.0 * size, "iPain");
+        let bar_button = |x| Rect::new(x, 9.0, 84.0, 30.0);
+        let rect = bar_button(10.0);
+        self.button(canvas, rect, "Add app", Action::Add, theme.bar_button);
+        let rect = bar_button(width - 94.0);
+        self.button(canvas, rect, "Theme", Action::ShowThemes, theme.bar_button);
 
         if let Some(message) = self.message.clone() {
             let rect = Rect::new(0.0, BAR_HEIGHT, width, MESSAGE_HEIGHT);
@@ -594,30 +605,197 @@ impl Library {
             );
             if !self.is_busy {
                 let rect = Rect::new(width - 66.0, BAR_HEIGHT + 6.0, 54.0, 26.0);
-                self.button(canvas, rect, "OK", Action::CloseMessage, (84, 92, 106));
+                self.button(canvas, rect, "OK", Action::CloseMessage, theme.other);
             }
+        }
+        if self.is_choosing_theme {
+            self.draw_themes(canvas);
         }
     }
 
-    /// Text on the home screen: white, with a shadow
-    fn label(&self, canvas: &mut Canvas, size: f32, text: &str, at: (f32, f32), width: f32) {
-        let size = size * self.fonts.size_factor;
-        for (down, strength, color) in [
-            (2.0, 0.35, LABEL_SHADOW),
-            (1.5, 0.35, LABEL_SHADOW),
-            (1.0, 0.6, LABEL_SHADOW),
-            (0.0, 1.0, WHITE),
-        ] {
-            canvas.text_strength = strength;
-            let at = (at.0, at.1 + down);
-            canvas.text(&self.fonts.bold, size, text, at, width, true, color, 1);
+    /// The bar at the top. This is also used for the pictures of themes.
+    fn draw_bar(&self, canvas: &mut Canvas, theme: &Theme, width: f32, size: f32, title: &str) {
+        let line = canvas.hairline();
+        let height = if title.is_empty() { 14.0 } else { BAR_HEIGHT };
+        let bar = Rect::new(0.0, 0.0, width, height);
+        if theme.has_shadows {
+            canvas.fade(Rect::new(0.0, height, width, 7.0), BLACK, 0.34, 0.0);
         }
+        canvas.gradient(bar, 0.0, theme.bar_top, theme.bar_bottom, 1.0);
+        match theme.buttons {
+            Buttons::Glossy => canvas.fill(
+                Rect::new(0.0, 0.0, width, line),
+                mix(theme.bar_top, WHITE, 0.4),
+            ),
+            Buttons::Glass => {
+                let upper = Rect::new(0.0, 0.0, width, height * 0.48);
+                canvas.fade(upper, WHITE, 0.55, 0.28);
+                let under = Rect::new(0.0, height - line * 2.0, width, line);
+                canvas.fill_round(under, 0.0, WHITE, 0.5);
+            }
+            Buttons::Outline => {
+                // Lines, like in the title of an old window
+                let mut y = height * 0.25;
+                while y < height * 0.78 {
+                    canvas.fill(Rect::new(0.0, y, width, line), BLACK);
+                    y += (4.0 * height / BAR_HEIGHT).max(line * 2.0);
+                }
+            }
+            Buttons::Flat => (),
+        }
+        canvas.fill(Rect::new(0.0, height - line, width, line), theme.bar_line);
+        if title.is_empty() {
+            return;
+        }
+        let font = &self.fonts.bold;
+        let (text_width, text_height) = canvas.measure(font, size, title, width);
+        let y = (height - text_height) / 2.0;
+        if theme.buttons == Buttons::Outline {
+            let place = (width - text_width) / 2.0 - 10.0;
+            let rect = Rect::new(place, 4.0, text_width + 20.0, height - 8.0);
+            canvas.fill(rect, theme.bar_top);
+        }
+        if let Some(shadow) = theme.bar_text_shadow {
+            canvas.text(font, size, title, (0.0, y - 1.0), width, true, shadow, 1);
+        }
+        canvas.text(font, size, title, (0.0, y), width, true, theme.bar_text, 1);
+    }
+
+    fn draw_preview(&self, theme: &Theme, scale: f32) -> Canvas {
+        // Everything is half as large as in the real window.
+        let pixels = |size: f32| (size * scale).round() as usize;
+        let mut canvas = Canvas::new(pixels(PREVIEW.0), pixels(PREVIEW.1), scale * 0.5);
+        let (width, height) = canvas.size();
+        theme.draw_background(&mut canvas);
+        if theme.background == Background::Wood {
+            for y in [102.0, 184.0] {
+                theme.draw_shelf(&mut canvas, y, width);
+            }
+        }
+        let colors = [(204, 88, 58), (232, 180, 70), (86, 140, 190)];
+        for (i, color) in colors.into_iter().enumerate() {
+            let x = 24.0 + 54.0 * i as f32;
+            let icon = Rect::new(x, 64.0, 38.0, 38.0);
+            if theme.has_shadows {
+                canvas.shadow(Rect::new(x, 66.0, 38.0, 38.0), 7.0, 5.0, BLACK, 0.5);
+            }
+            canvas.fill_round(icon, 38.0 * ICON_RADIUS, color, 1.0);
+        }
+        canvas.scale = scale;
+        self.draw_bar(&mut canvas, theme, width * 0.5, 0.0, "");
+        canvas.scale = scale * 0.5;
+        let play = Rect::new(width - 96.0, height - 56.0, 74.0, 32.0);
+        let sheet = Rect::new(width - 118.0, 28.0, 118.0, height);
+        canvas.fill(sheet, theme.sheet);
+        let line = canvas.hairline();
+        canvas.fill(Rect::new(sheet.x, 28.0, line, height), theme.group_line);
+        for (y, length) in [(52.0, 74.0), (68.0, 48.0)] {
+            let text = Rect::new(play.x, y, length, 7.0);
+            canvas.fill_round(text, 2.0, theme.sheet_text, 0.75);
+        }
+        if theme.buttons == Buttons::Outline {
+            canvas.bordered(play, 7.0, WHITE, BLACK);
+        } else {
+            canvas.fill_round(play, 7.0, theme.play, 1.0);
+        }
+        canvas
+    }
+
+    fn draw_themes(&mut self, canvas: &mut Canvas) {
+        if self.previews.is_empty() {
+            self.previews = THEMES
+                .iter()
+                .map(|theme| self.draw_preview(theme, canvas.scale))
+                .collect();
+        }
+        let theme = self.theme();
+        let size = self.fonts.size_factor;
+        let line = canvas.hairline();
+        let (width, height) = canvas.size();
+        let all = Rect::new(0.0, 0.0, width, height);
+        canvas.fill_round(all, 0.0, BLACK, 0.42);
+        self.buttons.push((all, Action::CloseThemes));
+
+        let place = Rect::new(
+            ((width - CHOOSER.0) / 2.0).round(),
+            ((height - CHOOSER.1) / 2.0).round(),
+            CHOOSER.0,
+            CHOOSER.1,
+        );
+        let radius = if theme.buttons == Buttons::Outline { 0.0 } else { 9.0 };
+        if theme.has_shadows {
+            canvas.shadow(place, radius, 18.0, BLACK, 0.6);
+        }
+        canvas.bordered(place, radius, theme.sheet, theme.group_line);
+        self.buttons.push((place, Action::Nothing));
+
+        for (i, other) in THEMES.iter().enumerate() {
+            let (column, row) = ((i % 3) as f32, (i / 3) as f32);
+            let picture = Rect::new(
+                (place.x + 20.0 + PREVIEW_STEP.0 * column).round(),
+                (place.y + 20.0 + PREVIEW_STEP.1 * row).round(),
+                PREVIEW.0,
+                PREVIEW.1,
+            );
+            let cell = Rect::new(picture.x, picture.y, PREVIEW.0, PREVIEW.1 + 28.0);
+            let is_used = i == self.theme;
+            let edge = if is_used { 3.0 } else { line };
+            let color = match (is_used, cell.contains(self.mouse)) {
+                (true, _) => theme.play,
+                (_, true) => theme.sheet_text,
+                _ => theme.group_line,
+            };
+            // White on white wouldn't show which one it is.
+            let color = if is_used && theme.buttons == Buttons::Outline { BLACK } else { color };
+            canvas.fill(picture.inset(-edge), color);
+            canvas.copy(&self.previews[i], picture.x, picture.y);
+            let at = (picture.x, picture.y + PREVIEW.1 + 7.0);
+            let font = if is_used { &self.fonts.bold } else { &self.fonts.regular };
+            canvas.text(font, 13.0 * size, other.name, at, PREVIEW.0, true, theme.sheet_title, 1);
+            self.buttons.push((cell, Action::UseTheme(i)));
+        }
+        let done = Rect::new(
+            place.x + 20.0 + PREVIEW_STEP.0 * 2.0 + (PREVIEW.0 - 84.0) / 2.0,
+            place.y + 20.0 + PREVIEW_STEP.1 * 2.0 + (PREVIEW.1 - 30.0) / 2.0,
+            84.0,
+            30.0,
+        );
+        self.button(canvas, done, "Done", Action::CloseThemes, theme.play);
+    }
+
+    /// Text on the home screen
+    fn label(&self, canvas: &mut Canvas, size: f32, text: &str, at: (f32, f32), width: f32) {
+        let theme = self.theme();
+        let size = size * self.fonts.size_factor;
+        let font = &self.fonts.bold;
+        match theme.labels {
+            Labels::Shadow(shadow) => {
+                for (down, strength) in [(2.0, 0.35), (1.5, 0.35), (1.0, 0.6)] {
+                    canvas.text_strength = strength;
+                    let at = (at.0, at.1 + down);
+                    canvas.text(font, size, text, at, width, true, shadow, 1);
+                }
+                canvas.text_strength = 1.0;
+            }
+            Labels::Plain => (),
+            Labels::Box(color) => {
+                let (needed, height) = canvas.measure(font, size, text, 10000.0);
+                let needed = (needed + 8.0).min(width);
+                let x = at.0 + (width - needed) / 2.0;
+                if !text.is_empty() {
+                    canvas.fill(Rect::new(x, at.1 - 1.0, needed, height + 2.0), color);
+                }
+            }
+        }
+        canvas.text(font, size, text, at, width, true, theme.label, 1);
     }
 
     fn draw_icons(&mut self, canvas: &mut Canvas) {
         let (width, height) = canvas.size();
         let top = self.top();
         let (columns, space) = self.grid(width);
+        let theme = self.theme();
+        let shadow = mix(theme.bottom, BLACK, 0.55);
         if self.apps.is_empty() {
             // Places for apps, to drop them on
             let middle = (space / 2.0, top + (height - top) * 0.40);
@@ -626,13 +804,22 @@ impl Library {
                 let place = Rect::new(x, middle.1 - ICON, ICON, ICON);
                 let radius = ICON * ICON_RADIUS;
                 let line = canvas.hairline();
-                canvas.fill_round(
-                    Rect::new(x, place.y + line, ICON, ICON),
-                    radius,
-                    WHITE,
-                    0.25,
-                );
-                canvas.gradient(place, radius, (20, 46, 92), (38, 78, 138), 0.9);
+                if theme.buttons == Buttons::Outline {
+                    canvas.bordered(place, radius, WHITE, BLACK);
+                    continue;
+                }
+                if theme.has_shadows {
+                    let below = Rect::new(x, place.y + line, ICON, ICON);
+                    canvas.fill_round(below, radius, WHITE, 0.25);
+                }
+                let (upper, lower) = if theme.has_shadows {
+                    (mix(theme.top, BLACK, 0.60), mix(theme.top, BLACK, 0.34))
+                } else {
+                    // Flat, but it still has to be visible.
+                    let color = mix(theme.top, theme.label, 0.10);
+                    (color, color)
+                };
+                canvas.gradient(place, radius, upper, lower, 0.9);
             }
             let (title, help) = if self.is_busy {
                 ("Reading your apps…", "")
@@ -650,6 +837,14 @@ impl Library {
         let largest = (rows as f32 * CELL.1 + MARGIN * 2.0 - (height - top)).max(0.0);
         self.scroll = self.scroll.clamp(0.0, largest);
         let cell_width = (space - MARGIN * 2.0) / columns as f32;
+        if theme.background == Background::Wood {
+            // Also for rows without icons, or it wouldn't look like a bookcase.
+            let visible = ((height - top + self.scroll) / CELL.1).ceil() as usize + 1;
+            for row in 0..visible {
+                let y = top + MARGIN + row as f32 * CELL.1 - self.scroll;
+                theme.draw_shelf(canvas, y + 10.0 + ICON, space);
+            }
+        }
         for i in 0..self.apps.len() {
             let x = MARGIN + (i % columns) as f32 * cell_width;
             let y = top + MARGIN + (i / columns) as f32 * CELL.1 - self.scroll;
@@ -676,11 +871,19 @@ impl Library {
             let icon = Rect::new(x + (cell_width - ICON) / 2.0, y + 10.0, ICON, ICON);
             let radius = ICON * ICON_RADIUS;
             if self.selected.as_ref() == Some(&app.path) {
-                canvas.shadow(icon.inset(-5.0), radius + 5.0, 9.0, WHITE, 0.55);
-                canvas.fill_round(icon.inset(-3.0), radius + 3.0, WHITE, 1.0);
-            } else {
+                if theme.has_shadows {
+                    canvas.shadow(icon.inset(-5.0), radius + 5.0, 9.0, theme.selection, 0.55);
+                } else {
+                    // Some icons have the same color.
+                    canvas.fill_round(icon.inset(-6.0), radius + 6.0, theme.selection, 1.0);
+                    canvas.fill_round(icon.inset(-3.0), radius + 3.0, theme.top, 1.0);
+                }
+                if theme.has_shadows {
+                    canvas.fill_round(icon.inset(-3.0), radius + 3.0, theme.selection, 1.0);
+                }
+            } else if theme.has_shadows {
                 let below = Rect::new(icon.x, icon.y + 3.0, ICON, ICON);
-                canvas.shadow(below, radius, 6.0, LABEL_SHADOW, 0.65);
+                canvas.shadow(below, radius, 6.0, shadow, 0.65);
             }
             // iOS puts icons with transparent parts on black.
             canvas.fill_round(icon.inset(1.0), radius + 1.0, (0, 0, 0), 1.0);
@@ -691,15 +894,20 @@ impl Library {
             if is_pressed || (app.is_encrypted && !is_running) {
                 canvas.fill_round(icon, radius, (0, 0, 0), 0.45);
             }
-            let below = icon.y + ICON + 7.0;
+            // On a shelf, the name is on the board's front and below it.
+            let is_shelf = theme.background == Background::Wood;
+            let below = icon.y + ICON + if is_shelf { 17.0 } else { 7.0 };
             self.label(canvas, 12.5, &app.name, (x + 4.0, below), cell_width - 8.0);
             if is_running {
                 // Like the badges on a phone's home screen
                 let badge = Rect::new(icon.x + ICON - 13.0, icon.y - 9.0, 22.0, 22.0);
                 let under = Rect::new(badge.x, badge.y + 2.0, badge.width, badge.height);
-                canvas.shadow(under, 11.0, 3.0, LABEL_SHADOW, 0.6);
+                if theme.has_shadows {
+                    canvas.shadow(under, 11.0, 3.0, shadow, 0.6);
+                }
                 canvas.fill_round(badge, 11.0, WHITE, 1.0);
-                canvas.gradient(badge.inset(2.0), 9.0, (128, 205, 96), GREEN, 1.0);
+                let green = (66, 145, 46);
+                canvas.gradient(badge.inset(2.0), 9.0, (128, 205, 96), green, 1.0);
                 self.triangle(canvas, (badge.x + 8.5, badge.y + 6.5), 9.0, WHITE);
             }
         }
@@ -733,26 +941,24 @@ impl Library {
         };
         let size = size * self.fonts.size_factor;
         let line = canvas.hairline();
-        let light = mix(SHEET, WHITE, 0.75);
-        canvas.text(
-            font,
-            size,
-            text,
-            (x, y + line),
-            width,
-            false,
-            light,
-            max_lines,
-        );
+        if self.theme().buttons == Buttons::Glossy {
+            let light = mix(self.theme().sheet, WHITE, 0.75);
+            let at = (x, y + line);
+            canvas.text(font, size, text, at, width, false, light, max_lines);
+        }
         canvas.text(font, size, text, (x, y), width, false, color, max_lines)
     }
 
     /// A white box for rows
     fn group(&self, canvas: &mut Canvas, rect: Rect) {
         let line = canvas.hairline();
-        let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
-        canvas.fill_round(below, 9.0, WHITE, 0.7);
-        canvas.bordered(rect, 9.0, (251, 252, 253), ROW_LINE);
+        let theme = self.theme();
+        let radius = if theme.buttons == Buttons::Outline { 0.0 } else { 9.0 };
+        if theme.buttons == Buttons::Glossy {
+            let below = Rect::new(rect.x, rect.y + line, rect.width, rect.height);
+            canvas.fill_round(below, radius, WHITE, 0.7);
+        }
+        canvas.bordered(rect, radius, theme.group, theme.group_line);
     }
 
     fn draw_sheet(&mut self, canvas: &mut Canvas) {
@@ -764,12 +970,21 @@ impl Library {
             return;
         };
         let sheet = Rect::new(left, 0.0, SHEET_WIDTH, height);
-        canvas.shadow(sheet, 0.0, 12.0, LABEL_SHADOW, 0.9);
-        canvas.fill(sheet, SHEET);
-        let mut stripe = left;
-        while stripe < width {
-            canvas.fill(Rect::new(stripe, top, 2.0, height - top), SHEET_STRIPE);
-            stripe += 7.0;
+        let theme = self.theme();
+        if theme.has_shadows {
+            canvas.shadow(sheet, 0.0, 12.0, mix(theme.bottom, BLACK, 0.6), 0.9);
+        }
+        canvas.fill(sheet, theme.sheet);
+        if !theme.has_shadows {
+            let line = canvas.hairline();
+            canvas.fill(Rect::new(left, 0.0, line, height), theme.group_line);
+        }
+        if let Some(color) = theme.sheet_stripe {
+            let mut stripe = left;
+            while stripe < width {
+                canvas.fill(Rect::new(stripe, top, 2.0, height - top), color);
+                stripe += 7.0;
+            }
         }
         let (x, inner) = (left + 16.0, SHEET_WIDTH - 32.0);
         let mut y = top + 18.0;
@@ -777,7 +992,10 @@ impl Library {
         let icon = Rect::new(x, y, LARGE_ICON, LARGE_ICON);
         let radius = LARGE_ICON * ICON_RADIUS;
         let below = Rect::new(x, y + 3.0, LARGE_ICON, LARGE_ICON);
-        canvas.shadow(below, radius, 6.0, (40, 50, 70), 0.55);
+        if theme.has_shadows {
+            let shadow = mix(theme.sheet_text, BLACK, 0.4);
+            canvas.shadow(below, radius, 6.0, shadow, 0.55);
+        }
         if let Some([_, picture]) = self.pictures.get(&app.path) {
             canvas.fill_round(icon.inset(1.0), radius + 1.0, (0, 0, 0), 1.0);
             canvas.picture(picture, x, y, 1.0);
@@ -801,7 +1019,7 @@ impl Library {
             &app.name,
             (beside.0, at),
             beside.1,
-            (TEXT, 2),
+            (theme.sheet_title, 2),
         );
         let at = (beside.0, at + used + 4.0);
         self.sheet_text(
@@ -810,7 +1028,7 @@ impl Library {
             &version,
             at,
             beside.1,
-            (SHEET_TEXT, 1),
+            (theme.sheet_text, 1),
         );
         y += LARGE_ICON + 18.0;
 
@@ -824,9 +1042,9 @@ impl Library {
         if !is_encrypted {
             let rect = Rect::new(x, y, inner, 42.0);
             if is_running {
-                self.button(canvas, rect, "Stop", Action::Stop, RED);
+                self.button(canvas, rect, "Stop", Action::Stop, theme.stop);
             } else {
-                self.button(canvas, rect, "Play", Action::Play, GREEN);
+                self.button(canvas, rect, "Play", Action::Play, theme.play);
             }
             y += 54.0;
         }
@@ -839,7 +1057,7 @@ impl Library {
                 &reason,
                 at,
                 inner - 8.0,
-                (SHEET_TEXT, 6),
+                (theme.sheet_text, 6),
             );
             y += 14.0;
         }
@@ -851,12 +1069,13 @@ impl Library {
             for (i, (name, value)) in facts.iter().enumerate() {
                 let row = y + row_height * i as f32;
                 if i > 0 {
-                    canvas.fill(Rect::new(x, row, inner, canvas.hairline()), ROW_LINE);
+                    canvas.fill(Rect::new(x, row, inner, canvas.hairline()), theme.group_line);
                 }
                 let at = row + (row_height - line_height) / 2.0;
                 let (regular, bold) = (&self.fonts.regular, &self.fonts.bold);
                 let font_size = 12.5 * size;
-                canvas.text(bold, font_size, name, (x + 12.0, at), inner, false, TEXT, 1);
+                let ink = theme.group_text;
+                canvas.text(bold, font_size, name, (x + 12.0, at), inner, false, ink, 1);
                 let used = canvas.measure(regular, font_size, value, inner).0;
                 let at = (x + inner - 12.0 - used, at);
                 canvas.text(
@@ -866,7 +1085,7 @@ impl Library {
                     at,
                     used + 2.0,
                     false,
-                    ROW_VALUE,
+                    theme.group_value,
                     1,
                 );
             }
@@ -883,7 +1102,7 @@ impl Library {
             let title = "Why it stopped last time";
             if y + line_height * 3.0 + 30.0 < bottom {
                 let at = (x + 4.0, y);
-                y += self.sheet_text(canvas, (13.5, true), title, at, inner, (SHEET_TEXT, 1)) + 7.0;
+                y += self.sheet_text(canvas, (13.5, true), title, at, inner, (theme.sheet_text, 1)) + 7.0;
                 for is_list in [false, true] {
                     let font = &self.fonts.regular;
                     let space = ((bottom - y - 18.0) / line_height).max(0.0) as usize;
@@ -908,7 +1127,7 @@ impl Library {
                     let used = measure(&text).min(space as f32 * line_height);
                     self.group(canvas, Rect::new(x, y, inner, used + 18.0));
                     let (at, width) = ((x + 12.0, y + 9.0), inner - 24.0);
-                    canvas.text(font, 12.5 * size, &text, at, width, false, TEXT, space);
+                    canvas.text(font, 12.5 * size, &text, at, width, false, theme.group_text, space);
                     y += used + 28.0;
                 }
             }
@@ -917,11 +1136,11 @@ impl Library {
         let half = (inner - 10.0) / 2.0;
         let mut rect = Rect::new(x, height - 44.0, half, 30.0);
         if has_log {
-            self.button(canvas, rect, "Show log", Action::ShowLog, GREY);
+            self.button(canvas, rect, "Show log", Action::ShowLog, theme.other);
             rect.x += half + 10.0;
         }
         if !is_running {
-            self.button(canvas, rect, "Remove", Action::Remove, GREY);
+            self.button(canvas, rect, "Remove", Action::Remove, theme.other);
         }
     }
 
@@ -1023,7 +1242,14 @@ pub fn run() -> Result<(), String> {
                         }
                     }
                 }
-                Event::MouseWheel { y, .. } => library.scroll -= y as f32 * 48.0,
+                Event::MouseWheel { y, .. } if !library.is_choosing_theme => library.scroll -= y as f32 * 48.0,
+                Event::KeyDown {
+                    keycode: Some(key), ..
+                } if library.is_choosing_theme => {
+                    if matches!(key, Keycode::Escape | Keycode::Return) {
+                        library.is_choosing_theme = false;
+                    }
+                }
                 Event::KeyDown {
                     keycode: Some(key), ..
                 } => match key {

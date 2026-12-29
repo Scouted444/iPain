@@ -8,13 +8,36 @@ Drag in an .ipa file, press Play, and it runs in a window on your PC.
 
 ## Download
 
-Open the newest run on the [builds page](https://github.com/Scouted444/iPain/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) and download **iPain-windows** at the bottom. You need to be signed in to GitHub. Unzip it anywhere and start `iPain.exe`.
+Get **iPain-windows.zip** from the [latest release](https://github.com/Scouted444/iPain/releases/latest). Unzip it anywhere and start `iPain.exe`.
+
+Updating? Copy the `apps` and `data` folders from your old iPain into the new one to keep your games and saves.
 
 ![The iPain library with six apps](docs/images/library.png)
 
 You need a graphics card with OpenGL 3.3. Some games need 4.3.
 
-In an app, the left mouse button is your finger. Hold the right button and move the mouse to tilt the phone.
+The **Theme** button changes how the library looks. There are eight themes.
+
+## Controls
+
+The left mouse button is your finger and the wheel scrolls. F11 or Alt+Enter switches to full screen.
+
+Games that support game controllers also work with the keyboard, or with a real gamepad:
+
+| Key | Button |
+|---|---|
+| W A S D | Left stick. Hold Shift to push it only a bit |
+| I J K L | Right stick |
+| Arrow keys | D-pad |
+| Space or Enter | A |
+| Esc, Backspace or right mouse button | B |
+| E and Q | X and Y |
+| 1 and 2, Z and X | Shoulder buttons, triggers |
+| Tab or P | Menu |
+
+You can change keys for each game with `--key=` in `iPain_options.txt`. `OPTIONS_HELP.txt` explains how.
+
+In other apps, hold the right mouse button and move the mouse to tilt the phone.
 
 ## What runs
 

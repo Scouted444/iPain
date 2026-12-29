@@ -17,7 +17,9 @@ use crate::gles::{create_gles1_ctx_no_parent_stack, GLESContext, GLES};
 use crate::image::Image;
 use crate::matrix::Matrix;
 use crate::options::Options;
+use crate::modern::controllers::{Button as PadButton, ControllerState};
 use crate::Environment;
+use sdl2::keyboard::Scancode;
 use sdl2::mouse::MouseButton;
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::surface::Surface;
@@ -137,6 +139,7 @@ pub enum FingerId {
     ButtonToTouch(crate::options::Button),
     StickToTouch,
     DpadToTouch,
+    MouseWheel,
 }
 pub type Coords = (f32, f32);
 
@@ -196,6 +199,55 @@ pub enum GLVersion {
     GL43Compat,
 }
 
+/// What keys do in apps that support controllers. The positions are those of a US
+/// keyboard, whatever is printed on the keys.
+const CONTROLLER_KEYS: &[(Scancode, PadButton)] = &[
+    (Scancode::Space, PadButton::A),
+    (Scancode::Return, PadButton::A),
+    (Scancode::Escape, PadButton::B),
+    (Scancode::Backspace, PadButton::B),
+    (Scancode::E, PadButton::X),
+    (Scancode::Q, PadButton::Y),
+    (Scancode::Num1, PadButton::LeftShoulder),
+    (Scancode::Num2, PadButton::RightShoulder),
+    (Scancode::Tab, PadButton::Options),
+    (Scancode::P, PadButton::Menu),
+    (Scancode::Up, PadButton::Up),
+    (Scancode::Down, PadButton::Down),
+    (Scancode::Left, PadButton::Left),
+    (Scancode::Right, PadButton::Right),
+];
+/// Left, right, down and up for both sticks
+const STICK_KEYS: [[Scancode; 4]; 2] = [
+    [Scancode::A, Scancode::D, Scancode::S, Scancode::W],
+    [Scancode::J, Scancode::L, Scancode::K, Scancode::I],
+];
+const TRIGGER_KEYS: [Scancode; 2] = [Scancode::Z, Scancode::X];
+/// How far a stick is pushed while Shift is pressed
+const SLOW_STICK: f32 = 0.45;
+/// Games look at a controller once per frame, so when a game is slow, it wouldn't
+/// notice a key that's pressed only briefly.
+const SHORTEST_PRESS: Duration = Duration::from_millis(120);
+
+/// What keys do in apps that don't support controllers, together with options
+/// like `--button-to-touch=`.
+fn key_to_button(key: Scancode) -> Option<sdl2::controller::Button> {
+    use sdl2::controller::Button;
+    Some(match key {
+        Scancode::Up | Scancode::W => Button::DPadUp,
+        Scancode::Down | Scancode::S => Button::DPadDown,
+        Scancode::Left | Scancode::A => Button::DPadLeft,
+        Scancode::Right | Scancode::D => Button::DPadRight,
+        Scancode::Space => Button::A,
+        Scancode::Escape => Button::B,
+        Scancode::E => Button::X,
+        Scancode::Q => Button::Y,
+        Scancode::Tab => Button::LeftShoulder,
+        Scancode::P => Button::Start,
+        _ => return None,
+    })
+}
+
 pub struct GLContext(sdl2::video::GLContext);
 
 impl GLContext {
@@ -250,6 +302,21 @@ pub struct Window {
     device_orientation: DeviceOrientation,
     controller_ctx: sdl2::GameControllerSubsystem,
     controllers: Vec<sdl2::controller::GameController>,
+    /// Whether the app itself supports controllers. If it does, it gets
+    /// [Self::controller_state], and there's no need to turn buttons into
+    /// touches.
+    pub app_uses_controllers: bool,
+    pub controller_state: ControllerState,
+    /// Whether keys are for a text field.
+    is_typing: std::cell::Cell<bool>,
+    /// The right mouse button works like a button of a controller too.
+    is_right_mouse_button_pressed: bool,
+    /// When keys were pressed, see [SHORTEST_PRESS]. [None] is the right mouse
+    /// button.
+    recent_presses: Vec<(Option<Scancode>, Instant)>,
+    /// Finger that moves because of the mouse wheel: where it is, how far it
+    /// still has to go, and when it has moved last.
+    wheel_finger: Option<(Coords, f32, Instant)>,
     dpad_state: DpadState,
     stick_active: bool,
     _sensor_ctx: sdl2::SensorSubsystem,
@@ -418,6 +485,12 @@ impl Window {
             device_orientation,
             controller_ctx,
             controllers: Vec::new(),
+            app_uses_controllers: false,
+            controller_state: Default::default(),
+            is_typing: Default::default(),
+            is_right_mouse_button_pressed: false,
+            recent_presses: Vec::new(),
+            wheel_finger: None,
             dpad_state: DpadState {
                 left: false,
                 right: false,
@@ -562,8 +635,70 @@ impl Window {
                 break;
             };
 
+            // Alt and Enter is what people are used to from other games.
+            if let E::KeyDown {
+                scancode: Some(key),
+                keymod,
+                repeat: false,
+                ..
+            } = event
+            {
+                use sdl2::keyboard::Mod;
+                let has_alt = keymod.intersects(Mod::LALTMOD | Mod::RALTMOD);
+                if key == Scancode::F11 || (key == Scancode::Return && has_alt) {
+                    self.toggle_fullscreen();
+                    continue;
+                }
+                self.recent_presses.push((Some(key), Instant::now()));
+            }
+
+            // For apps that don't support controllers themselves, keys do the
+            // same as the buttons that stand for touches.
+            let event = match event {
+                E::KeyDown {
+                    timestamp,
+                    scancode: Some(key),
+                    repeat: false,
+                    ..
+                } if !self.app_uses_controllers && !self.is_typing.get() => {
+                    match key_to_button(key) {
+                        Some(button) => E::ControllerButtonDown {
+                            timestamp,
+                            which: 0,
+                            button,
+                        },
+                        None => event,
+                    }
+                }
+                E::KeyUp {
+                    timestamp,
+                    scancode: Some(key),
+                    ..
+                } if !self.app_uses_controllers => match key_to_button(key) {
+                    Some(button) => E::ControllerButtonUp {
+                        timestamp,
+                        which: 0,
+                        button,
+                    },
+                    None => event,
+                },
+                event => event,
+            };
+
             // Virtual accelerometer
             match event {
+                E::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } if self.app_uses_controllers => {
+                    self.is_right_mouse_button_pressed = true;
+                    self.recent_presses.push((None, Instant::now()));
+                }
+                E::MouseButtonUp {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } if self.app_uses_controllers => self.is_right_mouse_button_pressed = false,
+                E::MouseMotion { .. } if self.app_uses_controllers => (),
                 E::MouseButtonDown {
                     x,
                     y,
@@ -619,6 +754,20 @@ impl Window {
                     let coords = transform_input_coords(self, (x as f32, y as f32), false);
                     log_dbg!("MouseButtonUp x {}, y {}, coords {:?}", x, y, coords);
                     Event::TouchesUp(HashMap::from([(FingerId::Mouse, coords)]))
+                }
+                E::MouseWheel { precise_y, .. } if crate::abi64::is_64bit() => {
+                    let mouse = self.event_pump.mouse_state();
+                    let start = (mouse.x() as f32, mouse.y() as f32);
+                    let (finger, distance, _) = self.wheel_finger.unwrap_or_else(|| {
+                        let coords = transform_input_coords(self, start, false);
+                        let down = HashMap::from([(FingerId::MouseWheel, coords)]);
+                        self.event_queue.push_back(Event::TouchesDown(down));
+                        (start, 0.0, now)
+                    });
+                    const DISTANCE_PER_STEP: f32 = 70.0;
+                    let distance = distance + precise_y * DISTANCE_PER_STEP;
+                    self.wheel_finger = Some((finger, distance, now));
+                    continue;
                 }
                 E::ControllerDeviceAdded { which, .. } => {
                     self.controller_added(which);
@@ -895,7 +1044,27 @@ impl Window {
             })
         }
 
-        if controller_updated {
+        if let Some(((x, y), distance, last)) = self.wheel_finger {
+            // It moves a bit at a time, like a real finger. If it stops before
+            // it's lifted, the content doesn't continue to move.
+            const FASTEST: f32 = 24.0;
+            let step = (distance * 0.35).clamp(-FASTEST, FASTEST);
+            let is_done = distance.abs() < 1.0;
+            let position = (x, y + step);
+            let coords = transform_input_coords(self, position, false);
+            let fingers = HashMap::from([(FingerId::MouseWheel, coords)]);
+            if !is_done {
+                self.event_queue.push_back(Event::TouchesMove(fingers));
+                self.wheel_finger = Some((position, distance - step, now));
+            } else if now.duration_since(last) > Duration::from_millis(80) {
+                self.event_queue.push_back(Event::TouchesUp(fingers));
+                self.wheel_finger = None;
+            }
+        }
+
+        if self.app_uses_controllers {
+            self.update_controller_state(options);
+        } else if controller_updated {
             let (new_x, new_y, pressed, pressed_changed, moved) =
                 self.update_virtual_cursor(options);
             self.event_queue
@@ -915,6 +1084,115 @@ impl Window {
                     _ => return,
                 });
         }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        use sdl2::video::FullscreenType;
+        if Self::rotatable_fullscreen() {
+            return;
+        }
+        let new = if self.fullscreen {
+            FullscreenType::Off
+        } else {
+            FullscreenType::Desktop
+        };
+        match self.window.set_fullscreen(new) {
+            Ok(()) => self.fullscreen = !self.fullscreen,
+            Err(e) => {
+                log!("Warning: can't change to or from full screen: {}", e);
+            }
+        }
+    }
+
+    /// Find out what's pressed on the keyboard and on real controllers.
+    fn update_controller_state(&mut self, options: &Options) {
+        let mut state = ControllerState {
+            is_connected: self.controller_state.is_connected,
+            ..Default::default()
+        };
+        let mut press = |button: PadButton| state.buttons |= 1 << button as u32;
+
+        let keyboard = self.event_pump.keyboard_state();
+        self.recent_presses
+            .retain(|(_, time)| time.elapsed() < SHORTEST_PRESS);
+        let is_recent = |key| self.recent_presses.iter().any(|&(other, _)| other == key);
+        let is_pressed = |key| keyboard.is_scancode_pressed(key) || is_recent(Some(key));
+        if !self.is_typing.get() {
+            for &(key, button) in CONTROLLER_KEYS {
+                if is_pressed(key) && !options.controller_keys.contains_key(&key) {
+                    press(button);
+                }
+            }
+            for (&key, &button) in &options.controller_keys {
+                if let Some(button) = button.filter(|_| is_pressed(key)) {
+                    press(button);
+                }
+            }
+            if self.is_right_mouse_button_pressed || is_recent(None) {
+                press(PadButton::B);
+            }
+            let axis = |less, more| f32::from(is_pressed(more)) - f32::from(is_pressed(less));
+            // Not pushing the stick all the way usually means walking.
+            let is_slow = is_pressed(Scancode::LShift) || is_pressed(Scancode::RShift);
+            let strength = if is_slow { SLOW_STICK } else { 1.0 };
+            for (i, [left, right, down, up]) in STICK_KEYS.into_iter().enumerate() {
+                let (x, y) = (axis(left, right), axis(down, up));
+                let strength = strength / f32::hypot(x, y).max(1.0);
+                state.axes[i * 2] = x * strength;
+                state.axes[i * 2 + 1] = y * strength;
+            }
+            let [left, right] = TRIGGER_KEYS.map(|key| f32::from(is_pressed(key)));
+            state.axes[4] = left;
+            state.axes[5] = right;
+        }
+
+        for controller in &self.controllers {
+            use sdl2::controller::{Axis, Button};
+            for (button, pad_button) in [
+                (Button::A, PadButton::A),
+                (Button::B, PadButton::B),
+                (Button::X, PadButton::X),
+                (Button::Y, PadButton::Y),
+                (Button::LeftShoulder, PadButton::LeftShoulder),
+                (Button::RightShoulder, PadButton::RightShoulder),
+                (Button::LeftStick, PadButton::LeftStick),
+                (Button::RightStick, PadButton::RightStick),
+                (Button::Start, PadButton::Menu),
+                (Button::Back, PadButton::Options),
+                (Button::DPadUp, PadButton::Up),
+                (Button::DPadDown, PadButton::Down),
+                (Button::DPadLeft, PadButton::Left),
+                (Button::DPadRight, PadButton::Right),
+            ] {
+                if controller.button(button) {
+                    state.buttons |= 1 << pad_button as u32;
+                }
+            }
+            for (i, (axis, direction)) in [
+                (Axis::LeftX, 1.0),
+                (Axis::LeftY, -1.0),
+                (Axis::RightX, 1.0),
+                (Axis::RightY, -1.0),
+                (Axis::TriggerLeft, 1.0),
+                (Axis::TriggerRight, 1.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let value = f32::from(controller.axis(axis)) / f32::from(i16::MAX) * direction;
+                if value.abs() > options.deadzone {
+                    state.axes[i] = value.clamp(-1.0, 1.0);
+                }
+            }
+        }
+
+        // Some apps change how they look if there's a controller, so there isn't
+        // one until somebody uses it.
+        if !state.is_connected && (state.buttons != 0 || state.axes != [0.0; 6]) {
+            log!("Using the keyboard or a controller for this app.");
+            state.is_connected = true;
+        }
+        self.controller_state = state;
     }
 
     /// Pop an event from the queue (in FIFO order, except for high priority
@@ -1224,6 +1502,11 @@ impl Window {
         }
 
         let gl_ctx = self.window.gl_create_context()?;
+        // The run loop takes care of the timing. If showing a frame waited for
+        // the monitor, the app couldn't do anything in the meantime.
+        let _ = self
+            .video_ctx
+            .gl_set_swap_interval(sdl2::video::SwapInterval::Immediate);
 
         Ok(GLContext(gl_ctx))
     }
@@ -1508,12 +1791,14 @@ impl Window {
 
     pub fn start_text_input(&self) {
         assert!(self.on_main_stack);
+        self.is_typing.set(true);
         unsafe {
             sdl2_sys::SDL_StartTextInput();
         }
     }
     pub fn stop_text_input(&self) {
         assert!(self.on_main_stack);
+        self.is_typing.set(false);
         unsafe {
             sdl2_sys::SDL_StopTextInput();
         }

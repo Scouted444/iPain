@@ -14,7 +14,9 @@ use super::{
     autorelease, id, msg, msg_class, nil, release, retain, Class, ClassHostObject, ObjC, IMP, SEL,
 };
 use crate::abi::CallFromHost;
+use crate::abi64::is_64bit;
 use crate::dyld::{export_c_func, FunctionExports};
+use crate::fast_calls::{CUSTOM, PLAIN_RELEASE, PLAIN_RETAIN, REFCOUNTING};
 use crate::mem::{ConstPtr, GuestISize, Mem, MutPtr, MutVoidPtr, Ptr};
 use crate::Environment;
 use std::collections::{HashMap, HashSet};
@@ -37,7 +39,120 @@ pub(super) struct State {
     associations: HashMap<id, HashMap<u32, (id, u32)>>,
 }
 
+/// See [ObjC::threads].
+#[derive(Default)]
+pub struct ThreadState {
+    /// Whether a function has just returned an object to a caller that takes
+    /// over the reference. Normally, the object would have to go through an
+    /// autorelease pool.
+    pub handoff: bool,
+    /// What `objc_autoreleasePoolPush` has returned: the index stands for one of
+    /// these. Most pools never contain anything, so the pool only gets created
+    /// once it's needed. Until then this is [nil]. Those are always the last
+    /// ones.
+    pools: Vec<id>,
+}
+
+/// The values returned by `objc_autoreleasePoolPush` are below this, so they
+/// can't be objects.
+const POOL_TOKEN_LIMIT: u32 = 0x4000;
+const POOL_TOKEN_SIZE: u32 = 8;
+
 impl ObjC {
+    fn thread_state(&mut self, thread: usize) -> &mut ThreadState {
+        if self.threads.len() <= thread {
+            self.threads.resize_with(thread + 1, Default::default);
+        }
+        &mut self.threads[thread]
+    }
+
+    /// Start a new autorelease pool. See [ThreadState::pools].
+    #[inline(always)]
+    pub fn fast_pool_push(&mut self, thread: usize) -> Option<u32> {
+        let pools = &mut self.threads.get_mut(thread)?.pools;
+        let token = (pools.len() as u32 + 1) * POOL_TOKEN_SIZE;
+        if token >= POOL_TOKEN_LIMIT {
+            return None;
+        }
+        pools.push(nil);
+        Some(token)
+    }
+    /// Returns [false] if the pool or one that was started later might not be
+    /// empty. Nothing happens in that case.
+    #[inline(always)]
+    pub fn fast_pool_pop(&mut self, thread: usize, token: u32) -> bool {
+        let Some(state) = self.threads.get_mut(thread) else {
+            return false;
+        };
+        let index = (token / POOL_TOKEN_SIZE).wrapping_sub(1) as usize;
+        if token >= POOL_TOKEN_LIMIT || state.pools.get(index) != Some(&nil) {
+            return false;
+        }
+        state.pools.truncate(index);
+        true
+    }
+    /// Called when some pools go away.
+    pub fn pools_dropped(&mut self, thread: usize, dropped: &[id]) {
+        let Some(state) = self.threads.get_mut(thread) else {
+            return;
+        };
+        let end = state
+            .pools
+            .iter()
+            .position(|pool| *pool == nil || dropped.contains(pool));
+        if let Some(end) = end {
+            state.pools.truncate(end);
+        }
+    }
+
+    /// Remember for [crate::fast_calls] that a message is for the emulator. Only
+    /// `retain` and `release` are interesting.
+    pub(super) fn note_host_method(&mut self, class: Class, selector: SEL, is_plain: bool) {
+        if !is_plain {
+            return;
+        }
+        for (name, value) in [("retain", PLAIN_RETAIN), ("release", PLAIN_RELEASE)] {
+            if self.lookup_selector(name) == Some(selector) {
+                self.method_cache
+                    .insert(class.to_bits(), selector.to_ptr().to_bits(), value);
+            }
+        }
+    }
+    /// Remember for [crate::fast_calls] whether the class of an object counts
+    /// references like `NSObject`.
+    fn note_refcounting(&mut self, object: id, mem: &Mem) {
+        if object == nil || !crate::abi64::is_64bit() {
+            return;
+        }
+        let class = ObjC::read_isa(object, mem);
+        if self
+            .method_cache
+            .get(class.to_bits(), REFCOUNTING)
+            .is_some()
+        {
+            return;
+        }
+        let is_plain = ["retain", "release"].into_iter().all(|name| {
+            let Some(selector) = self.lookup_selector(name) else {
+                return false;
+            };
+            let mut class = class;
+            while let Some(host_object) = self
+                .get_host_object(class)
+                .and_then(|object| object.as_any().downcast_ref::<ClassHostObject>())
+            {
+                if host_object.methods.contains_key(&selector) {
+                    return host_object.name == "NSObject" && !host_object.is_metaclass;
+                }
+                class = host_object.superclass;
+            }
+            false
+        });
+        let value = if is_plain { PLAIN_RETAIN } else { CUSTOM };
+        self.method_cache
+            .insert(class.to_bits(), REFCOUNTING, value);
+    }
+
     /// Set every `__weak` variable referring to `object` to [nil].
     fn clear_weak_refs(&mut self, object: id, mem: &mut Mem) {
         let Some(slots) = self.arc.weak_refs.remove(&object) else {
@@ -181,6 +296,7 @@ pub fn begin_dealloc(env: &mut Environment, object: id) {
 
 /// Retain that is safe to use from ARC'd code for any kind of object.
 fn objc_retain(env: &mut Environment, object: id) -> id {
+    env.objc.note_refcounting(object, &env.mem);
     retain(env, object)
 }
 fn objc_release(env: &mut Environment, object: id) {
@@ -200,10 +316,20 @@ fn objc_autoreleaseReturnValue(env: &mut Environment, object: id) -> id {
     autorelease(env, object)
 }
 fn objc_retainAutoreleasedReturnValue(env: &mut Environment, object: id) -> id {
-    retain(env, object)
+    if take_handoff(env) {
+        return object;
+    }
+    objc_retain(env, object)
 }
-fn objc_unsafeClaimAutoreleasedReturnValue(_env: &mut Environment, object: id) -> id {
+fn objc_unsafeClaimAutoreleasedReturnValue(env: &mut Environment, object: id) -> id {
+    if take_handoff(env) {
+        release(env, object);
+    }
     object
+}
+/// See [ThreadState::handoff].
+fn take_handoff(env: &mut Environment) -> bool {
+    is_64bit() && std::mem::take(&mut env.objc.thread_state(env.current_thread).handoff)
 }
 
 fn objc_storeStrong(env: &mut Environment, slot: MutPtr<id>, object: id) {
@@ -217,10 +343,44 @@ fn objc_storeStrong(env: &mut Environment, slot: MutPtr<id>, object: id) {
 }
 
 fn objc_autoreleasePoolPush(env: &mut Environment) -> id {
+    if is_64bit() {
+        env.objc.thread_state(env.current_thread);
+        if let Some(token) = env.objc.fast_pool_push(env.current_thread) {
+            return Ptr::from_bits(token);
+        }
+    }
     msg_class![env; NSAutoreleasePool new]
 }
 fn objc_autoreleasePoolPop(env: &mut Environment, pool: id) {
-    release(env, pool)
+    let token = pool.to_bits();
+    if !is_64bit() || token >= POOL_TOKEN_LIMIT {
+        release(env, pool);
+        return;
+    }
+    let thread = env.current_thread;
+    if env.objc.fast_pool_pop(thread, token) {
+        return;
+    }
+    let index = (token / POOL_TOKEN_SIZE).wrapping_sub(1) as usize;
+    // This also drops everything that was started later.
+    if let Some(&pool) = env.objc.thread_state(thread).pools.get(index) {
+        release(env, pool);
+        env.objc.thread_state(thread).pools.truncate(index);
+    }
+}
+/// Create the pools that should exist already, because now they're needed. See
+/// [ThreadState::pools].
+pub fn create_pending_pools(env: &mut Environment) {
+    let thread = env.current_thread;
+    let Some(state) = env.objc.threads.get(thread) else {
+        return;
+    };
+    let count = state.pools.len();
+    let first = state.pools.iter().position(|&pool| pool == nil);
+    for i in first.unwrap_or(count)..count {
+        let pool = crate::frameworks::foundation::ns_autorelease_pool::push_new_pool(env);
+        env.objc.threads[thread].pools[i] = pool;
+    }
 }
 
 // Weak references

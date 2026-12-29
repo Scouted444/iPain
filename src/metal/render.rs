@@ -1021,6 +1021,39 @@ impl Renderer {
         }
     }
 
+    /// Prepare a texture for being drawn on the screen by the context for the
+    /// user interface, which shares its objects with ours. Returns [None] if
+    /// that isn't possible.
+    pub unsafe fn share_for_presenting(&mut self, id: u32) -> Option<GLuint> {
+        const TEXTURE_SRGB_DECODE_EXT: GLenum = 0x8A48;
+        const SKIP_DECODE_EXT: GLenum = 0x8A4A;
+        let Some(Object::Texture(texture)) = self.objects.get(&id) else {
+            return None;
+        };
+        if texture.target != gl::TEXTURE_2D {
+            return None;
+        }
+        // Metal always uses separate sampler objects, so none of this matters
+        // for it.
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(gl::TEXTURE_2D, texture.gl_texture);
+        for (name, value) in [
+            (gl::TEXTURE_MIN_FILTER, gl::LINEAR),
+            (gl::TEXTURE_MAG_FILTER, gl::LINEAR),
+            (gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE),
+            (gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE),
+        ] {
+            gl::TexParameteri(gl::TEXTURE_2D, name, value as GLint);
+        }
+        if texture.format.is_srgb() {
+            let (name, value) = (TEXTURE_SRGB_DECODE_EXT, SKIP_DECODE_EXT);
+            gl::TexParameteri(gl::TEXTURE_2D, name, value as GLint);
+        }
+        // The other context only sees what has been sent to the graphics card.
+        gl::Flush();
+        Some(texture.gl_texture)
+    }
+
     /// Get the content of a texture that should be shown on the screen.
     pub unsafe fn read_for_presenting(&mut self, id: u32) -> Option<(Vec<u8>, u32, u32)> {
         let Some(Object::Texture(texture)) = self.objects.get(&id) else {

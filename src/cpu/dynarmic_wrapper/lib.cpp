@@ -25,6 +25,32 @@ using VAddr = std::uint32_t;
 
 // Types and functions defined in Rust
 extern "C" {
+// See src/fast_calls.rs
+struct FastCallContext {
+  const std::uint8_t *kinds;
+  std::uint32_t kind_count;
+  std::uint32_t code_end;
+  std::uint8_t *memory;
+  std::uint32_t null_size;
+  std::uint32_t thread;
+  void *objc;
+};
+struct FastCallRegisters {
+  std::uint64_t x[3];
+  std::uint64_t lr;
+  std::uint64_t v[2];
+  std::uint64_t pc;
+};
+enum FastCallResult : std::uint32_t {
+  FastCallX0 = 2,
+  FastCallV0 = 4,
+  FastCallPC = 8,
+  FastCallZero = 16,
+};
+std::uint32_t touchHLE_fast_call(const FastCallContext *context,
+                                 std::uint8_t kind,
+                                 FastCallRegisters *registers);
+
 struct touchHLE_Mem;
 std::uint8_t touchHLE_cpu_read_u8(touchHLE_Mem *mem, VAddr addr, bool *error);
 std::uint16_t touchHLE_cpu_read_u16(touchHLE_Mem *mem, VAddr addr, bool *error);
@@ -62,7 +88,9 @@ public:
   virtual void set_cpsr(std::uint32_t cpsr) = 0;
   virtual void invalidate_cache_range(VAddr start, std::uint32_t size) = 0;
   virtual void swap_context(touchHLE_DynarmicContext *context) = 0;
-  virtual std::int32_t run_or_step(touchHLE_Mem *mem, std::uint64_t *ticks) = 0;
+  virtual std::int32_t run_or_step(touchHLE_Mem *mem,
+                                   const FastCallContext *fast_calls,
+                                   std::uint64_t *ticks) = 0;
 };
 
 const auto HaltReasonSvc = Dynarmic::HaltReason::UserDefined1;
@@ -310,7 +338,8 @@ public:
     *context = tmp;
   }
 
-  std::int32_t run_or_step(touchHLE_Mem *mem, std::uint64_t *ticks) override {
+  std::int32_t run_or_step(touchHLE_Mem *mem, const FastCallContext *,
+                           std::uint64_t *ticks) override {
     env.mem = mem;
     Dynarmic::HaltReason hr;
     if (ticks) {
@@ -355,6 +384,7 @@ public:
   std::uint64_t ticks_remaining = 0;
   std::uint32_t halting_svc = 0;
   std::uint64_t fault_address = 0;
+  const FastCallContext *fast_calls = nullptr;
 
 private:
   void fault(VAddr64 addr) {
@@ -458,7 +488,40 @@ private:
                  (unsigned long long)pc);
     cpu->HaltExecution(HaltReasonUndefinedInstruction);
   }
+  // Returns false if the function has to be called in the normal way.
+  bool fast_call(std::uint32_t svc) {
+    if (!fast_calls || svc >= fast_calls->kind_count || !fast_calls->kinds[svc])
+      return false;
+    if (VAddr(cpu->GetPC()) < fast_calls->code_end)
+      return false;
+    FastCallRegisters registers;
+    registers.x[0] = cpu->GetRegister(0);
+    registers.x[1] = cpu->GetRegister(1);
+    registers.x[2] = cpu->GetRegister(2);
+    registers.lr = cpu->GetRegister(30);
+    registers.v[0] = cpu->GetVector(0)[0];
+    registers.v[1] = cpu->GetVector(1)[0];
+    std::uint32_t result =
+        touchHLE_fast_call(fast_calls, fast_calls->kinds[svc], &registers);
+    if (!result)
+      return false;
+    if (result & FastCallX0)
+      cpu->SetRegister(0, registers.x[0]);
+    if (result & FastCallV0)
+      cpu->SetVector(0, {registers.v[0], 0});
+    if (result & FastCallPC)
+      cpu->SetPC(registers.pc);
+    if (result & FastCallZero) {
+      cpu->SetRegister(0, 0);
+      cpu->SetRegister(1, 0);
+      for (int i = 0; i < 4; i++)
+        cpu->SetVector(i, {0, 0});
+    }
+    return true;
+  }
   void CallSVC(std::uint32_t svc) override {
+    if (fast_call(svc))
+      return;
     halting_svc = svc;
     cpu->HaltExecution(HaltReasonSvc);
   }
@@ -494,12 +557,10 @@ private:
 class DynarmicWrapper64 final : public CpuBase {
   static constexpr size_t ADDRESS_BITS = 33;
   static constexpr std::uint64_t UPPER = std::uint64_t(1) << 32;
-  static constexpr size_t PAGE_BITS = 12;
 
   Environment64 env;
   std::unique_ptr<Dynarmic::A64::Jit> cpu;
   std::unique_ptr<Dynarmic::ExclusiveMonitor> mon;
-  std::vector<void *> page_table;
   std::uint64_t tpidr_el0 = 0;
   std::uint64_t tpidrro_el0 = 0;
 
@@ -517,23 +578,29 @@ public:
     config.callbacks = &env;
     mon = std::make_unique<Dynarmic::ExclusiveMonitor>(1);
     config.global_monitor = mon.get();
-    config.check_halt_on_memory_access = true;
+    // Otherwise it would have to keep the registers in memory up to date before
+    // every access, which makes everything a lot slower. The price is that code
+    // runs on until the end of its block after a bad access.
+    config.check_halt_on_memory_access = false;
     config.define_unpredictable_behaviour = true;
     config.cntfrq_el0 = 1000000000;
     config.tpidr_el0 = &tpidr_el0;
     config.tpidrro_el0 = &tpidrro_el0;
     if (direct_memory_access_ptr) {
-      page_table.assign(size_t(1) << (ADDRESS_BITS - PAGE_BITS),
-                        direct_memory_access_ptr);
-      size_t half = page_table.size() / 2;
-      std::fill_n(page_table.begin() + half, half,
-                  (void *)((char *)direct_memory_access_ptr - UPPER));
-      std::fill_n(page_table.begin(), null_page_count, nullptr);
-      std::fill_n(page_table.begin() + half, null_page_count, nullptr);
-      config.page_table = page_table.data();
-      config.page_table_address_space_bits = ADDRESS_BITS;
-      config.absolute_offset_page_table = true;
-      config.silently_mirror_page_table = false;
+      // The host's memory protection finds bad accesses: there's nothing below
+      // the memory that belongs to addresses that start with 1, and the area
+      // around the null pointer is inaccessible, see src/mem/host.rs.
+      // Those accesses go to the callbacks after all.
+      (void)null_page_count;
+      config.fastmem_pointer = std::uintptr_t(direct_memory_access_ptr) - UPPER;
+      config.fastmem_address_space_bits = ADDRESS_BITS;
+      config.silently_mirror_fastmem = false;
+      // Guest threads all run on one host thread, so there's no need to watch
+      // what others do with the memory in the meantime.
+      config.fastmem_exclusive_access = true;
+      config.unsafe_optimizations = true;
+      config.optimizations |=
+          Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor;
     }
     cpu = std::make_unique<Dynarmic::A64::Jit>(config);
     env.cpu = cpu.get();
@@ -573,7 +640,10 @@ public:
     cpu->ClearExclusiveState();
   }
 
-  std::int32_t run_or_step(touchHLE_Mem *mem, std::uint64_t *ticks) override {
+  std::int32_t run_or_step(touchHLE_Mem *mem,
+                           const FastCallContext *fast_calls,
+                           std::uint64_t *ticks) override {
+    env.fast_calls = fast_calls;
     x_regs[29] = address(regs32[7]);
     x_regs[30] = address(regs32[14]);
     cpu->SetRegisters(x_regs);
@@ -666,8 +736,9 @@ void touchHLE_DynarmicWrapper_invalidate_cache_range(CpuBase *cpu,
 
 std::int32_t touchHLE_DynarmicWrapper_run_or_step(CpuBase *cpu,
                                                   touchHLE_Mem *mem,
+                                                  const FastCallContext *fast_calls,
                                                   std::uint64_t *ticks) {
-  return cpu->run_or_step(mem, ticks);
+  return cpu->run_or_step(mem, fast_calls, ticks);
 }
 }
 

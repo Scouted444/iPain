@@ -173,6 +173,63 @@ impl Canvas {
         }
     }
 
+    fn set(&mut self, x: usize, y: usize, (r, g, b): Color) {
+        let offset = (y * self.width + x) * 4;
+        self.pixels[offset..offset + 3].copy_from_slice(&[b, g, r]);
+    }
+    /// Compute every pixel from its position in units.
+    pub fn each_pixel(&mut self, color: impl Fn(f32, f32) -> Color) {
+        let (width, height) = self.size();
+        self.each_pixel_in(Rect::new(0.0, 0.0, width, height), color)
+    }
+    pub fn each_pixel_in(&mut self, rect: Rect, color: impl Fn(f32, f32) -> Color) {
+        let scale = self.scale;
+        let end = |at: f32, limit: usize| ((at * scale).round().max(0.0) as usize).min(limit);
+        for y in end(rect.y, self.height)..end(rect.y + rect.height, self.height) {
+            for x in end(rect.x, self.width)..end(rect.x + rect.width, self.width) {
+                let color = color((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                self.set(x, y, color);
+            }
+        }
+    }
+    pub fn each_physical_pixel(&mut self, color: impl Fn(i32, i32) -> Color) {
+        for y in 0..self.height {
+            for x in 0..self.width {
+                self.set(x, y, color(x as i32, y as i32));
+            }
+        }
+    }
+    /// Fill a part of a row of physical pixels.
+    pub fn span(&mut self, y: i32, from: f32, to: f32, color: Color) {
+        for x in from.floor() as i32..to.ceil() as i32 {
+            let covered = (to.min(x as f32 + 1.0) - from.max(x as f32)).clamp(0.0, 1.0);
+            self.blend(x, y, color, covered);
+        }
+    }
+    /// Fill a rectangle with a color that gets stronger or weaker from the top
+    /// to the bottom.
+    pub fn fade(&mut self, rect: Rect, color: Color, top: f32, bottom: f32) {
+        let scale = self.scale;
+        let (y0, y1) = ((rect.y * scale).round(), ((rect.y + rect.height) * scale).round());
+        for y in y0 as i32..y1 as i32 {
+            let alpha = top + (bottom - top) * (y as f32 + 0.5 - y0) / (y1 - y0);
+            for x in (rect.x * scale).round() as i32..((rect.x + rect.width) * scale).round() as i32 {
+                self.blend(x, y, color, alpha);
+            }
+        }
+    }
+    /// Copy another canvas to this one.
+    pub fn copy(&mut self, from: &Canvas, x: f32, y: f32) {
+        let (x, y) = ((x * self.scale).round() as usize, (y * self.scale).round() as usize);
+        let width = from.width.min(self.width.saturating_sub(x));
+        for row in 0..from.height.min(self.height.saturating_sub(y)) {
+            let to = ((y + row) * self.width + x) * 4;
+            let source = row * from.width * 4;
+            self.pixels[to..to + width * 4]
+                .copy_from_slice(&from.pixels[source..source + width * 4]);
+        }
+    }
+
     pub fn fill(&mut self, rect: Rect, color: Color) {
         self.fill_round(rect, 0.0, color, 1.0);
     }

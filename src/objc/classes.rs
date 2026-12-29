@@ -21,6 +21,7 @@ use crate::mach_o::MachO;
 use crate::mem::{ConstPtr, ConstVoidPtr, GuestUSize, Mem, MutPtr, MutVoidPtr, Ptr, SafeRead};
 use crate::Environment;
 use std::collections::hash_map::Entry;
+use crate::fast_calls::AddressMap;
 use std::collections::{HashMap, VecDeque};
 
 /// Generic pointer to an Objective-C class or metaclass.
@@ -40,8 +41,8 @@ pub(super) struct ClassHostObject {
     pub(super) name: String,
     pub(super) is_metaclass: bool,
     pub(super) superclass: Class,
-    pub(super) methods: HashMap<SEL, IMP>,
-    pub(super) guest_method_signatures: HashMap<SEL, ConstPtr<u8>>,
+    pub(super) methods: AddressMap<SEL, IMP>,
+    pub(super) guest_method_signatures: AddressMap<SEL, ConstPtr<u8>>,
     /// Maps ivar name to a tuple of an offset (as pointer) and an alignment.
     /// (Alignment is used during ivar reconciliation.)
     pub(super) ivars: HashMap<String, (ConstPtr<GuestUSize>, u32)>,
@@ -384,7 +385,7 @@ impl ClassHostObject {
             name: template.name.to_string(),
             is_metaclass,
             superclass,
-            methods: HashMap::from_iter(
+            methods: AddressMap::from_iter(
                 (if is_metaclass {
                     template.class_methods
                 } else {
@@ -407,7 +408,7 @@ impl ClassHostObject {
                     (objc.selectors[name], IMP::Host(host_imp))
                 }),
             ),
-            guest_method_signatures: HashMap::default(),
+            guest_method_signatures: AddressMap::default(),
             // maybe this should be 0 for NSObject? does it matter?
             instance_start: size,
             instance_size: size,
@@ -438,8 +439,8 @@ impl ClassHostObject {
             name,
             is_metaclass,
             superclass,
-            methods: HashMap::new(),
-            guest_method_signatures: HashMap::new(),
+            methods: AddressMap::default(),
+            guest_method_signatures: AddressMap::default(),
             instance_start,
             instance_size,
             ivars: HashMap::new(),

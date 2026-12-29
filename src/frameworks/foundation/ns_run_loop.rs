@@ -368,6 +368,7 @@ pub fn run_run_loop(
         if is_main_run_loop {
             let next_due = uikit::handle_events(env);
             limit_sleep_time(&mut sleep_until, next_due);
+            crate::modern::controllers::handle_controllers(env);
 
             let next_due = crate::libc::dispatch::handle_main_queue(env);
             limit_sleep_time(&mut sleep_until, next_due);

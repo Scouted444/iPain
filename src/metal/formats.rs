@@ -26,6 +26,9 @@ pub struct Format {
     pub alpha_only: bool,
 }
 impl Format {
+    pub fn is_srgb(&self) -> bool {
+        self.internal == gl::SRGB8_ALPHA8
+    }
     pub fn is_depth(&self) -> bool {
         matches!(self.format, gl::DEPTH_COMPONENT | gl::DEPTH_STENCIL)
     }

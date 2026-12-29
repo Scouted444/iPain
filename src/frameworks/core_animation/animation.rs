@@ -43,8 +43,11 @@ impl State {
         layer: id,
     ) -> CALayerHostObject {
         // Clone given layer
-        let original = env.objc.borrow::<CALayerHostObject>(layer);
+        let original = env.objc.borrow_mut::<CALayerHostObject>(layer);
+        // This can be very large, and the compositor gets it from the original.
+        let pixels = original.presented_pixels.take();
         let mut presentation = original.clone();
+        original.presented_pixels = pixels;
 
         // Loop over all animations and set the presentation layer's values
         let named_animations: Vec<(Option<String>, id)> = presentation

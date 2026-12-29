@@ -7,6 +7,8 @@ if [ ! -e vendor/boost/boost ]; then
 	mkdir -p vendor/boost
 	ln -s "${BOOST_HEADERS:-/usr/include/boost}" vendor/boost/boost
 fi
+# This makes the emulator about a tenth faster, but takes several minutes.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 cargo build --release --target x86_64-pc-windows-gnu
 rm -rf target/iPain-windows target/iPain-windows.zip
 out=target/iPain-windows/iPain

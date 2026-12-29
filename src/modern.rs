@@ -27,6 +27,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 pub mod constants;
+pub mod controllers;
 pub mod foundation;
 pub mod path;
 pub mod support;
@@ -47,6 +48,7 @@ pub const DYLIB: crate::dyld::HostDylib = crate::dyld::HostDylib {
 #[derive(Default)]
 pub struct State {
     pub(crate) view: view::State,
+    controllers: controllers::State,
     support: support::State,
     pub(crate) metal: Option<crate::metal::api::State>,
     enumeration_buffers: HashMap<id, (MutPtr<id>, Vec<id>)>,

@@ -249,4 +249,6 @@ com.ea.nfshp.ipad.inc: --force-composition
 # Copies of this game with a cheat menu can have these libraries too. The game
 # doesn't need them, and iGameGod crashes after about a minute. To get it back,
 # delete the line below.
-com.rac7.SneakySasquatch: --ignore-library=iGameGod --ignore-library=iG.dylib
+#
+# Its action button is A, and nearly nothing uses X.
+com.rac7.SneakySasquatch: --ignore-library=iGameGod --ignore-library=iG.dylib --key=E,A --key=F,X --key=I,Y

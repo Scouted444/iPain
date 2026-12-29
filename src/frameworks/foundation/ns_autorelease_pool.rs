@@ -5,7 +5,7 @@
  */
 //! `NSAutoreleasePool`.
 
-use crate::objc::{id, msg, objc_classes, release, ClassExports, HostObject, NSZonePtr};
+use crate::objc::{id, msg, msg_class, objc_classes, release, ClassExports, HostObject, NSZonePtr};
 use crate::{Environment, ThreadId};
 use std::num::NonZeroU32;
 
@@ -41,6 +41,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 + (())addObject:(id)obj {
+    crate::objc::create_pending_pools(env);
     let current_thread = env.current_thread;
     if let Some(current_pool) = ThreadLocalState::get(env)
         .pool_stack
@@ -58,6 +59,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (id)init {
+    crate::objc::create_pending_pools(env);
     let current_thread = env.current_thread;
     let pool_stack = ThreadLocalState::get(env).pool_stack.get_or_insert_default();
     pool_stack.push(this);
@@ -110,6 +112,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     };
     let to_drop: Vec<id> = pool_stack.drain(index..).collect();
     log_dbg!("Dropping pools {:?}", to_drop);
+    env.objc.pools_dropped(current_thread, &to_drop);
     for pool in to_drop.into_iter().rev() {
         if pool != this {
             // It's a bit ugly, but we cannot call a release on those other
@@ -131,3 +134,14 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 
 };
+
+/// Create a pool for the current thread without checking whether others have to
+/// be created first. For use by [crate::objc::create_pending_pools].
+pub fn push_new_pool(env: &mut Environment) -> id {
+    let pool: id = msg_class![env; NSAutoreleasePool alloc];
+    ThreadLocalState::get(env)
+        .pool_stack
+        .get_or_insert_default()
+        .push(pool);
+    pool
+}

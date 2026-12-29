@@ -60,6 +60,15 @@ unsafe fn load_matrix(gles: &mut dyn GLES, matrix: Matrix<4>) {
     gles.LoadMatrixf(matrix.columns().as_ptr() as *const _);
 }
 
+/// Show changes as soon as possible instead of at the usual time. This is for
+/// apps that draw everything themselves: they are ready when they say so.
+pub fn recomposite_soon(env: &mut Environment) {
+    env.framework_state
+        .core_animation
+        .composition
+        .recomposite_next = Some(Instant::now());
+}
+
 /// For use by `NSRunLoop`: call this 60 times per second. Composites the app's
 /// visible layers (i.e. UI) and presents it to the screen. Does nothing if
 /// composition isn't in use or it's too soon (the latter check is skipped if
@@ -540,13 +549,23 @@ unsafe fn composite_layer_recursive(
         false
     };
 
-    let need_texture = host_obj.presented_pixels.is_some()
+    let presented_texture = host_obj.presented_texture;
+    let has_pixels = env
+        .objc
+        .borrow::<CALayerHostObject>(layer)
+        .presented_pixels
+        .is_some();
+    let need_texture = presented_texture.is_some()
+        || has_pixels
         || host_obj.contents != nil
         || host_obj.cg_context.is_some();
-    let need_update = need_texture && !host_obj.gles_texture_is_up_to_date;
+    let need_update =
+        need_texture && presented_texture.is_none() && !host_obj.gles_texture_is_up_to_date;
 
     if need_texture {
-        if let Some(texture) = host_obj.gles_texture {
+        if let Some(texture) = presented_texture {
+            gles.BindTexture(gles11::TEXTURE_2D, texture);
+        } else if let Some(texture) = host_obj.gles_texture {
             gles.BindTexture(gles11::TEXTURE_2D, texture);
         } else {
             assert!(!host_obj.gles_texture_is_up_to_date);
@@ -578,7 +597,7 @@ unsafe fn composite_layer_recursive(
     }
 
     // Update texture with CGImageRef or CGContextRef pixels, if any
-    if need_update && host_obj.presented_pixels.is_none() {
+    if need_update && !has_pixels {
         if host_obj.contents != nil {
             let image = cg_image::borrow_image(&env.objc, host_obj.contents);
 
@@ -629,7 +648,7 @@ unsafe fn composite_layer_recursive(
         // expects bottom-to-top, so flip the UVs in that case.
         gles.BindBuffer(
             gles11::ARRAY_BUFFER,
-            if host_obj.contents != nil {
+            if host_obj.contents != nil || presented_texture.is_some() {
                 misc.basic_square_buffer
             } else {
                 misc.flipped_square_buffer

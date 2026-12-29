@@ -181,6 +181,10 @@ fn _ipain_solve(
     ignored
 }
 
+/// Called when the app looks for controllers.
+fn _ipain_uses_controllers(env: &mut Environment) {
+    env.window_mut().app_uses_controllers = true;
+}
 fn _ipain_set_needs_layout(env: &mut Environment) {
     super::view::set_layout_dirty(env);
 }
@@ -216,6 +220,10 @@ fn _availability_version_check(
     const PLATFORM_IOS: u32 = 2;
     let versions: ConstPtr<u32> = versions.cast();
     let (major, minor) = ios_version(env);
+    crate::fast_calls::IOS_VERSION.store(
+        major << 16 | minor << 8,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     (0..count).any(|i| {
         let platform = env.mem.read(versions + i * 2);
         let version = env.mem.read(versions + i * 2 + 1);
@@ -271,6 +279,7 @@ pub const CONSTANTS: ConstantExports = &[
 ];
 
 pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(_ipain_uses_controllers()),
     export_c_func!(_ipain_solve(_, _, _, _)),
     export_c_func!(_ipain_set_needs_layout()),
     export_c_func!(_ipain_priority(_, _)),

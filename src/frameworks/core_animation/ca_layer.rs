@@ -61,6 +61,8 @@ pub(super) struct CALayerHostObject {
     pub(super) drawable_properties: id,
     /// For CAEAGLLayer only (internal state for compositor)
     pub(super) presented_pixels: Option<(Vec<u8>, u32, u32)>,
+    /// For CAMetalLayer only (internal state for compositor)
+    pub(super) presented_texture: Option<crate::gles::gles11_raw::types::GLuint>,
     contents_scale: Option<CGFloat>,
     /// Internal, only exposed when calling `drawLayer:inContext:`
     pub(super) cg_context: Option<CGContextRef>,
@@ -140,6 +142,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         contents: nil,
         drawable_properties: nil,
         presented_pixels: None,
+        presented_texture: None,
         contents_scale: None,
         cg_context: None,
         gles_texture: None,

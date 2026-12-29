@@ -170,8 +170,11 @@ impl Cpu {
         // ensure we only execute the CPU while holding a &mut on the Mem object
         // to which that pointer belongs.
         let direct_memory_access_ptr = direct_memory_access
-            .map_or(std::ptr::null_mut(), |mem| unsafe {
-                mem.direct_memory_access_ptr()
+            .map_or(std::ptr::null_mut(), |mem| {
+                if crate::abi64::is_64bit() {
+                    mem.protect_null_segment();
+                }
+                unsafe { mem.direct_memory_access_ptr() }
             });
         let dynarmic_wrapper =
             unsafe { 
@@ -372,7 +375,12 @@ impl Cpu {
     /// This will return either because the CPU ran out of time, or because
     /// something else happened which requires attention from the host.
     #[must_use]
-    pub fn run_or_step(&mut self, mem: &mut Mem, ticks: Option<&mut u64>) -> CpuState {
+    pub fn run_or_step(
+        &mut self,
+        mem: &mut Mem,
+        fast_calls: Option<&crate::fast_calls::Context>,
+        ticks: Option<&mut u64>,
+    ) -> CpuState {
         // See ::new() for why this is done.
         if !self.direct_memory_access_ptr.is_null() {
             assert!(self.direct_memory_access_ptr == unsafe { mem.direct_memory_access_ptr() });
@@ -382,6 +390,7 @@ impl Cpu {
             touchHLE_DynarmicWrapper_run_or_step(
                 self.dynarmic_wrapper,
                 mem as *mut Mem as *mut touchHLE_Mem,
+                fast_calls.map_or(std::ptr::null(), |context| context as *const _ as *const _),
                 ticks,
             )
         };

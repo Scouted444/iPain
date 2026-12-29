@@ -132,6 +132,28 @@ Game controller options:
         right analog stick (tap/hold by pressing the stick or right shoulder
         button).
 
+    --key=...
+        Changes what a key of the keyboard does in apps that support game
+        controllers. Without this option, the keys are:
+
+        W, A, S, D      left stick; hold Shift to push it only a bit
+        I, J, K, L      right stick
+        Arrow keys      D-pad
+        Space, Enter    A
+        Esc, Backspace  B; so is the right mouse button
+        E               X
+        Q               Y
+        1, 2            left and right shoulder buttons
+        Z, X            left and right triggers
+        P, Tab          Menu and Options
+
+        This is two parts separated by a comma: the name of a key, like E, Space,
+        Left_Ctrl or F5, and the name of a button: A, B, X, Y, LB, RB, LS, RS,
+        Menu, Options, Home, Up, Down, Left, Right or None. The option can be used
+        several times.
+
+        For example, --key=E,A makes E do the same as Space.
+
     --dpad-to-touch=...
         Maps a D-pad on a game controller to simulated finger movement within a
         region of the simulated touch screen of the device. This is useful for

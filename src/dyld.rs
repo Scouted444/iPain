@@ -282,6 +282,8 @@ pub struct Dyld {
     /// The `&'static str` part here is purely for debugging and could be
     /// removed in release builds if it's ever necessary.
     linked_host_functions: Vec<(&'static str, HostFunction)>,
+    /// By SVC ID, see [crate::fast_calls].
+    fast_call_kinds: Vec<u8>,
     return_to_host_routine: Option<GuestFunction>,
     thread_exit_routine: Option<GuestFunction>,
     constants_to_link_later: Vec<(MutPtr<ConstVoidPtr>, &'static HostConstant)>,
@@ -311,6 +313,7 @@ impl Dyld {
     pub fn new() -> Dyld {
         Dyld {
             linked_host_functions: Vec::new(),
+            fast_call_kinds: Vec::new(),
             return_to_host_routine: None,
             thread_exit_routine: None,
             constants_to_link_later: Vec::new(),
@@ -811,6 +814,10 @@ impl Dyld {
     /// Return a host function that can be called to handle an SVC instruction
     /// encountered during CPU emulation. If `None` is returned, the execution
     /// needs to resume at `svc_pc`.
+    pub fn fast_call_kinds(&self) -> &[u8] {
+        &self.fast_call_kinds
+    }
+
     pub fn get_svc_handler(
         &mut self,
         bins: &[MachO],
@@ -1052,6 +1059,8 @@ impl Dyld {
             f
         };
         self.linked_host_functions.push((symbol, f));
+        self.fast_call_kinds.resize(svc as usize + 1, 0);
+        self.fast_call_kinds[svc as usize] = crate::fast_calls::kind_of(symbol);
 
         // Create guest function to call this host function
         let function_ptr = mem.alloc(8);

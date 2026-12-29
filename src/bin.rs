@@ -9,6 +9,17 @@
 // Without this, Windows opens a terminal window together with the library.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// Laptops often have two graphics cards. The drivers look for these to find out
+// that a program wants the faster one. See also res/exports.def.
+#[cfg(windows)]
+#[used]
+#[no_mangle]
+pub static NvOptimusEnablement: u32 = 1;
+#[cfg(windows)]
+#[used]
+#[no_mangle]
+pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+
 fn main() -> std::process::ExitCode {
     // ... which also means that the output has to be connected by hand when it
     // is started from a terminal.

@@ -27,10 +27,9 @@
 @interface UITraitCollection : NSObject
 @end
 @interface GCController : NSObject
+@property(nonatomic) void *handlerQueue; @property(nonatomic, copy) void (^controllerPausedHandler)(GCController *);
 @end
 @interface GCKeyboard : NSObject
-@end
-@interface GCMouse : NSObject
 @end
 @interface UIKeyCommand : NSObject
 @property(nonatomic, readonly) NSString *input; @property(nonatomic, readonly) NSInteger modifierFlags; @property(nonatomic, readonly) SEL action;

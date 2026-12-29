@@ -166,6 +166,10 @@ impl super::ObjC {
         let guest_object = objc_object { isa };
         assert!(instance_size >= stride_of::<objc_object>());
 
+        if refcount.is_none() {
+            // It's probably a class.
+            self.method_cache.clear();
+        }
         let ptr: MutPtr<objc_object> = mem.alloc(instance_size).cast();
         mem.write(ptr, guest_object);
         assert!(!self.objects.contains_key(&ptr));
@@ -228,6 +232,7 @@ impl super::ObjC {
         guest_object: id,
         host_object: Box<dyn AnyHostObject>,
     ) {
+        self.method_cache.clear();
         assert!(!self.objects.contains_key(&guest_object));
         self.objects.insert(
             guest_object,
@@ -270,6 +275,10 @@ impl super::ObjC {
         // through a data structure with a mutable borrow. The unsafe code is
         // used to bypass the borrow checker.
         type Aho = dyn AnyHostObject + 'static;
+        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<ClassHostObject>() {
+            // Its methods are probably about to change.
+            self.method_cache.clear();
+        }
         let mut host_object: &mut Aho = &mut *self.objects.get_mut(&object).unwrap().host_object;
         loop {
             if let Some(res) = unsafe { &mut *(host_object as *mut Aho) }
@@ -356,6 +365,40 @@ impl super::ObjC {
             *refcount = NonZeroU32::new(refcount.get() - 1).unwrap();
             false
         }
+    }
+
+    /// For [crate::fast_calls]: like [Self::increment_refcount]. It's only for
+    /// objects that don't have their own `retain`. Returns [false] if it isn't
+    /// possible.
+    #[inline(always)]
+    pub fn fast_retain(&mut self, object: u32) -> bool {
+        let Some(entry) = self.objects.get_mut(&Ptr::from_bits(object)) else {
+            return true;
+        };
+        match &mut entry.refcount {
+            Some(refcount) => match refcount.checked_add(1) {
+                Some(new) => *refcount = new,
+                None => return false,
+            },
+            None => (),
+        }
+        true
+    }
+    /// For [crate::fast_calls]: like [Self::decrement_refcount]. Returns [false]
+    /// without doing anything if this is the last reference.
+    #[inline(always)]
+    pub fn fast_release(&mut self, object: u32) -> bool {
+        let Some(entry) = self.objects.get_mut(&Ptr::from_bits(object)) else {
+            return true;
+        };
+        match &mut entry.refcount {
+            Some(refcount) => match NonZeroU32::new(refcount.get() - 1) {
+                Some(new) => *refcount = new,
+                None => return false,
+            },
+            None => (),
+        }
+        true
     }
 
     /// Deallocate an object. Do not call this directly unless you're

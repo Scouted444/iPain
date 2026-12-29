@@ -35,6 +35,7 @@ mod cpu;
 mod debug;
 mod dyld;
 mod environment;
+mod fast_calls;
 mod font;
 mod frameworks;
 mod fs;

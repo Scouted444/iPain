@@ -80,15 +80,6 @@ ASSOC(NSString *, _ip_category, _ip_setCategory)
 @end
 
 // === Input ===
-@implementation GCController
-+ (NSArray *)controllers { return @[]; } + (void)startWirelessControllerDiscoveryWithCompletionHandler:(void (^)(void))b {} + (void)stopWirelessControllerDiscovery {} + (id)current { return nil; } + (void)setShouldMonitorBackgroundEvents:(BOOL)b {}
-@end
-@implementation GCKeyboard
-+ (id)coalescedKeyboard { return nil; }
-@end
-@implementation GCMouse
-+ (id)current { return nil; } + (NSArray *)mice { return @[]; }
-@end
 @implementation CMMotionManager (IPMore)
 - (void)setAccelerometerUpdateInterval:(double)t {} - (void)setGyroUpdateInterval:(double)t {} - (void)setDeviceMotionUpdateInterval:(double)t {} - (void)setMagnetometerUpdateInterval:(double)t {} - (double)accelerometerUpdateInterval { return .1; } - (double)gyroUpdateInterval { return .1; } - (double)deviceMotionUpdateInterval { return .1; }
 - (BOOL)isAccelerometerActive { return NO; } - (BOOL)isGyroActive { return NO; } - (BOOL)isDeviceMotionActive { return NO; } - (BOOL)isMagnetometerActive { return NO; } - (BOOL)isMagnetometerAvailable { return NO; } - (id)accelerometerData { return nil; } - (id)gyroData { return nil; } - (id)deviceMotion { return nil; } - (id)magnetometerData { return nil; }

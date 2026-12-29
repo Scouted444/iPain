@@ -5,6 +5,7 @@
  */
 //! Parsing and management of user-configurable options, e.g. for input methods.
 
+use crate::modern::controllers::Button as PadButton;
 use crate::gles::GLESImplementation;
 use crate::window::{DeviceFamily, DeviceOrientation};
 use std::collections::HashMap;
@@ -48,6 +49,9 @@ pub struct Options {
     pub y_tilt_offset: f32,
     pub button_to_touch: HashMap<Button, (f32, f32)>,
     pub dpad_to_touch: Option<(f32, f32, f32, f32)>,
+    /// What keys do in apps that support controllers, if it isn't the usual
+    /// thing. [None] means nothing at all.
+    pub controller_keys: HashMap<sdl2::keyboard::Scancode, Option<PadButton>>,
     pub stick_to_touch: Option<(f32, f32, f32, f32)>,
     pub stabilize_virtual_cursor: Option<(f32, f32)>,
     pub gles1_implementation: Option<GLESImplementation>,
@@ -84,6 +88,7 @@ impl Default for Options {
             y_tilt_offset: 0.0,
             button_to_touch: HashMap::new(),
             dpad_to_touch: None,
+            controller_keys: HashMap::new(),
             stick_to_touch: None,
             stabilize_virtual_cursor: None,
             gles1_implementation: None,
@@ -237,6 +242,20 @@ impl Options {
             self.headless = true;
             // Can't show the dialog box when headless!
             self.popup_errors = false;
+        } else if let Some(value) = arg.strip_prefix("--key=") {
+            let (key, button) = value
+                .rsplit_once(',')
+                .ok_or("--key= needs the name of a key, a comma and a button")?;
+            let key = sdl2::keyboard::Scancode::from_name(&key.replace('_', " "))
+                .ok_or_else(|| format!("There's no key called {key:?}"))?;
+            let button = match button.to_ascii_lowercase().as_str() {
+                "none" => None,
+                button => Some(
+                    PadButton::from_name(button)
+                        .ok_or_else(|| format!("There's no button called {button:?}"))?,
+                ),
+            };
+            self.controller_keys.insert(key, button);
         } else if arg == "--print-fps" {
             self.print_fps = true;
         } else if let Some(value) = arg.strip_prefix("--fps-limit=") {
