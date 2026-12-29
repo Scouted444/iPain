@@ -688,6 +688,16 @@ impl Dyld {
         let info = bin.info64.as_ref().unwrap();
         let mut missing_functions = HashMap::<&str, GuestFunction>::new();
         let mut missing_data = HashMap::<&str, MutVoidPtr>::new();
+        // Apps can come with libraries that want things the app itself doesn't.
+        // Knowing which one it is explains a lot.
+        let main_name = bins.first().map(|bin| bin.name.clone());
+        let missing_constant = |library: &str, name: &str| {
+            if main_name.as_deref() == Some(library) {
+                format!("constant {}", &name[1..])
+            } else {
+                format!("constant {} (for {library})", &name[1..])
+            }
+        };
         for bind in &info.binds {
             let name = bind.symbol.as_str();
             let ptr_ptr: MutPtr<ConstVoidPtr> = Ptr::from_bits(bind.addr);
@@ -748,7 +758,7 @@ impl Dyld {
                 missing_functions.insert(name, func);
                 func.to_ptr()
             } else if let Some(value) = crate::modern::guess_string_constant(name) {
-                crate::modern::report_missing(format!("constant {}", &name[1..]));
+                crate::modern::report_missing(missing_constant(&bin.name, name));
                 let template = Box::leak(Box::new(HostConstant::NSString(value)));
                 self.constants_to_link_later.push((ptr_ptr, template));
                 continue;
@@ -761,7 +771,7 @@ impl Dyld {
                             name,
                             "__objc_empty_cache" | "__objc_empty_vtable" | "dyld_stub_binder"
                         ) {
-                            crate::modern::report_missing(format!("constant {}", &name[1..]));
+                            crate::modern::report_missing(missing_constant(&bin.name, name));
                         }
                         mem.calloc(64)
                     })

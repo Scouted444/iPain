@@ -6,7 +6,7 @@
 //! `CGImage.h`
 
 use super::cg_color_space::{
-    kCGColorSpaceGenericRGB, kCGColorSpaceModelRGB, CGColorSpaceCreateWithName,
+    kCGColorSpaceGenericRGB, CGColorSpaceCreateWithName,
     CGColorSpaceGetModel, CGColorSpaceRef,
 };
 use super::cg_data_provider::{self, CGDataProviderRef};

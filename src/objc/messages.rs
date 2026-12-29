@@ -657,12 +657,9 @@ for_apps! {
 pub trait MsgSendSignature: 'static {
     /// Get the [TypeId] and a human-readable description for this signature.
     fn type_info() -> (TypeId, &'static str) {
-        #[cfg(debug_assertions)]
+        // Release builds need the name too, `encode_types` in runtime.rs turns
+        // it into what apps get to see.
         let type_name = std::any::type_name::<Self>();
-        // Avoid wasting space on type names in release builds. At the time of
-        // writing this saves about 36KB.
-        #[cfg(not(debug_assertions))]
-        let type_name = "[description unavailable in release builds]";
         (TypeId::of::<Self>(), type_name)
     }
 }

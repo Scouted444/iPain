@@ -51,6 +51,7 @@ static void watch(id object, NSString *key) {
 @end
 
 // === Reading properties by name ===
+id objc_msgSend(id, SEL, ...);
 void *class_getInstanceVariable(Class, const char *); long ivar_getOffset(void *); const char *ivar_getTypeEncoding(void *);
 @implementation NSObject (IPValues)
 - (id)valueForKey:(NSString *)k {
@@ -58,7 +59,7 @@ void *class_getInstanceVariable(Class, const char *); long ivar_getOffset(void *
 	for (NSString *name in @[k, [@"is" stringByAppendingString:upper], [@"get" stringByAppendingString:upper]]) {
 		SEL s = sel_registerName(name.UTF8String); Method m = class_getInstanceMethod(c, s); if (!m) continue; const char *t = method_getTypeEncoding(m); if (!t) return [self performSelector:s]; void *f = method_getImplementation(m); while (*t == 'r' || *t == 'R' || *t == 'N') t++;
 		#define GET(T) ((T (*)(id, SEL))f)(self, s)
-		switch (*t) { case '@': case '#': return GET(id); case 'q': case 'l': return @(GET(long)); case 'Q': case 'L': return @(GET(unsigned long)); case 'i': return @(GET(int)); case 'I': return @((unsigned long)GET(unsigned)); case 's': return @((int)GET(short)); case 'S': return @((int)GET(unsigned short)); case 'c': return @((int)GET(char)); case 'C': return @((int)GET(unsigned char)); case 'B': return @(GET(BOOL)); case 'd': return @(GET(double)); case 'f': return @(GET(float)); } return nil;
+		switch (*t) { case '@': case '#': return GET(id); case 'q': case 'l': return @(GET(long)); case 'Q': case 'L': return @(GET(unsigned long)); case 'i': return @(GET(int)); case 'I': return @((unsigned long)GET(unsigned)); case 's': return @((int)GET(short)); case 'S': return @((int)GET(unsigned short)); case 'c': return @((int)GET(char)); case 'C': return @((int)GET(unsigned char)); case 'B': return @(GET(BOOL)); case 'd': return @(GET(double)); case 'f': return @(GET(float)); case '{': { id g = ((id (*)(id, SEL, SEL))objc_msgSend)(self, sel_registerName("methodSignatureForSelector:"), s), i = [NSClassFromString(@"NSInvocation") performSelector:@selector(invocationWithMethodSignature:) withObject:g]; long r[64]; if (!i) return nil; ((void (*)(id, SEL, SEL))objc_msgSend)(i, @selector(setSelector:), s); [i performSelector:@selector(invokeWithTarget:) withObject:self]; ((void (*)(id, SEL, void *))objc_msgSend)(i, @selector(getReturnValue:), r); return ((id (*)(id, SEL, void *, const char *))objc_msgSend)(NSClassFromString(@"NSValue"), @selector(valueWithBytes:objCType:), r, t); } } return nil;
 	}
 	for (NSString *name in @[[@"_" stringByAppendingString:k], k]) { void *v = class_getInstanceVariable(c, name.UTF8String); if (!v) continue; char *p = (char *)(__bridge void *)self + ivar_getOffset(v); switch (*ivar_getTypeEncoding(v)) { case '@': return *(__unsafe_unretained id *)(void *)p; case 'q': return @(*(long *)p); case 'Q': return @(*(unsigned long *)p); case 'i': return @(*(int *)p); case 'B': return @(*(BOOL *)p); case 'd': return @(*(double *)p); case 'f': return @(*(float *)p); } return nil; }
 	return [self performSelector:@selector(valueForUndefinedKey:) withObject:k];

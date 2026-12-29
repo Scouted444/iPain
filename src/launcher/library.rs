@@ -312,18 +312,29 @@ pub fn last_run(app: &App) -> Option<LastRun> {
 }
 fn explain(log: &str) -> LastRun {
     let mut res = LastRun::default();
+    // Most errors only make one message to an object fail and the app goes on.
+    // The one it stopped at is followed by the state of the processor.
+    let mut last_error: Option<String> = None;
     for line in log.lines() {
         if let Some(missing) = line.strip_prefix("[missing] ") {
             let missing = missing.trim().to_string();
             if !res.missing.contains(&missing) {
                 res.missing.push(missing);
             }
-        } else if line.starts_with("Panic at ") && res.crash.is_none() {
+        } else if line.starts_with("Panic at ") {
             // "Panic at src/file.rs:12:34: message"
             let message = line.splitn(4, ':').last().unwrap_or(line).trim();
-            res.crash = Some(message.to_string());
+            last_error = Some(message.to_string());
+        } else if line.starts_with("Register state immediately after panic") {
+            res.crash = last_error.take().or(res.crash);
         } else if let Some(message) = line.strip_prefix("Error: ") {
             res.crash.get_or_insert(message.to_string());
+        }
+    }
+    if let (None, Some(error)) = (&res.crash, last_error) {
+        let start = format!("feature: {error}");
+        if !res.missing.iter().any(|missing| missing.starts_with(&start)) {
+            res.crash = Some(error);
         }
     }
     res
@@ -381,6 +392,15 @@ mod tests {
                 missing: vec!["function _foo".to_string(), "class Bar".to_string()],
             }
         );
+        // One that didn't stop the app, and one that did
+        let log = "Panic at src/a.rs:1:2: Small\n[missing] feature: Small (src/a.rs:1)\n\
+                   Panic at src/a.rs:1:2: Small\nstill running\n";
+        assert_eq!(explain(log).crash, None);
+        let log = format!(
+            "{log}Panic at src/mem.rs:1:2: Address 0\nPanic at src/b.rs:3:4: The app crashed\n\
+             Register state immediately after panic:\n"
+        );
+        assert_eq!(explain(&log).crash.as_deref(), Some("The app crashed"));
         assert_eq!(explain("fine"), LastRun::default());
         let log = "[missing] optional $sSo6UIMenuC5UIKitE\n[missing] function _$s10Foundation\n\
                    [missing] function _foo\n[missing] method -[NSFoo bar]\n";

@@ -304,13 +304,5 @@ static NSString *zoneName(NSInteger s, BOOL colon, BOOL z) { if (!s && z) return
 - (NSString *)stringForObjectValue:(id)o { return [o isKindOfClass:[NSNumber class]] ? [self stringFromNumber:o] : nil; } - (id)copyWithZone:(void *)z { NSNumberFormatter *f = [NSNumberFormatter new]; f.numberStyle = _style; f.minimumFractionDigits = _minimumFractionDigits; f.maximumFractionDigits = _maximumFractionDigits; f.usesGroupingSeparator = _usesGroupingSeparator; f.groupingSeparator = _groupingSeparator; f.decimalSeparator = _decimalSeparator; f.currencySymbol = _currencySymbol; return f; }
 @end
 @implementation NSValue (IPDates)
-- (void)getValue:(void *)b size:(NSUInteger)n { [self getValue:b]; } - (id)nonretainedObjectValue { return (__bridge id)[self pointerValue]; } + (instancetype)valueWithNonretainedObject:(id)o { return [self valueWithPointer:(__bridge void *)o]; }
-@end
-@interface _IPRangeValue : NSValue { @public NSRange _range; }
-@end
-@implementation _IPRangeValue
-+ (instancetype)allocWithZone:(void *)z { return class_createInstance(self, 0); } - (NSRange)rangeValue { return _range; } - (const char *)objCType { return "{_NSRange=QQ}"; } - (void)getValue:(void *)b { *(NSRange *)b = _range; } - (BOOL)isEqual:(id)o { return [o isKindOfClass:[_IPRangeValue class]] && ((_IPRangeValue *)o)->_range.location == _range.location && ((_IPRangeValue *)o)->_range.length == _range.length; } - (NSUInteger)hash { return _range.location * 31 + _range.length; } - (void)dealloc {}
-@end
-@implementation NSValue (IPRanges)
-+ (NSValue *)valueWithRange:(NSRange)r { _IPRangeValue *v = [_IPRangeValue alloc]; v->_range = r; return v; }
+- (id)nonretainedObjectValue { return (__bridge id)[self pointerValue]; } + (instancetype)valueWithNonretainedObject:(id)o { return [self valueWithPointer:(__bridge void *)o]; }
 @end
