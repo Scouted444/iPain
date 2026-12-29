@@ -230,4 +230,20 @@ pub fn prepopulate_user_data_dir() {
     if !options_help.is_file() {
         create_file(&options_help, crate::options::OPTIONS_HELP);
     }
+
+    // Something to try. This happens only once, so that they can be removed.
+    let mark = base_path.join(".has_demos");
+    if std::env::consts::OS == "android" && !mark.is_file() {
+        for name in ["Controls", "Cubes", "Swarm", "Tiles"] {
+            let mut data = Vec::new();
+            let path = format!("demos/{name}.ipa");
+            let read = ResourceFile::open(&path)
+                .and_then(|mut file| file.get().read_to_end(&mut data).map_err(|e| e.to_string()));
+            let to = apps_dir.join(format!("ipain.demo.{name}.ipa"));
+            if let Err(e) = read.and_then(|_| std::fs::write(to, data).map_err(|e| e.to_string())) {
+                log!("Warning: Couldn't copy {}: {}", path, e);
+            }
+        }
+        let _ = std::fs::write(mark, "");
+    }
 }

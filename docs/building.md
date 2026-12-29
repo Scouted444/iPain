@@ -60,3 +60,14 @@ A 64-bit app sees its memory between 4 and 8 GB. Inside iPain the same memory is
 | The finished program | GPL 3.0 or later, because of libraries it includes |
 
 `iPain --copyright` prints the full list.
+
+## Android
+
+`dev-scripts/build-android.sh` makes `target/iPain-android.apk` without Gradle. The comment at its beginning lists what it needs.
+
+- `android/native` is what gets built: iPain as a library that SDL's activity loads.
+- `android/java` has two activities. The library and the app that's running are separate processes, so an app that crashes doesn't take the library with it.
+- `src/gles/es.rs` makes OpenGL ES 3.2 look like desktop OpenGL. To test that on Linux, set `IPAIN_OPENGL_ES=1` and `SDL_VIDEO_X11_FORCE_EGL=1`.
+- `IPAIN_HANDHELD=2.3` makes the library look like on a handheld whose screen has that many pixels per point.
+
+An update can only be installed if it has the same signature as the old version. Set `IPAIN_KEYSTORE` to the file with the key.

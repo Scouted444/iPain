@@ -16,6 +16,7 @@ use super::metallib::{Entry, Stage};
 use super::msl;
 use super::translate::{Dimension, SamplerRef, TextureUse};
 use super::{bitcode, metallib, translate};
+use crate::gles::es;
 use crate::mem::{Mem, MutPtr, Ptr};
 use crate::modern::report_missing;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -162,6 +163,8 @@ struct ComputeVariant {
     shared: Vec<(u32, u32)>,
     /// Some threads of the last groups don't exist.
     is_partial: bool,
+    /// Formats of textures that it writes to, if the shader has to know them
+    images: Vec<GLenum>,
 }
 struct ComputeProgram {
     program: GLuint,
@@ -236,6 +239,8 @@ struct RenderState {
     size: (u32, u32),
     /// Whether it draws to other buffers than the app thinks
     is_smooth: bool,
+    /// What nobody needs after the pass
+    discards: Vec<GLenum>,
 }
 
 pub struct Renderer {
@@ -319,6 +324,24 @@ fn stencil_operation(operation: u32) -> GLenum {
         6 => gl::INCR_WRAP,
         7 => gl::DECR_WRAP,
         _ => gl::KEEP,
+    }
+}
+/// What GLSL calls a format of a texture that a compute shader can write to
+fn image_format(internal: GLenum) -> &'static str {
+    match internal {
+        gl::RGBA32F => "rgba32f",
+        gl::RGBA16F => "rgba16f",
+        gl::R32F => "r32f",
+        gl::RGBA8_SNORM => "rgba8_snorm",
+        gl::RGBA32I => "rgba32i",
+        gl::RGBA16I => "rgba16i",
+        gl::RGBA8I => "rgba8i",
+        gl::R32I => "r32i",
+        gl::RGBA32UI => "rgba32ui",
+        gl::RGBA16UI => "rgba16ui",
+        gl::RGBA8UI => "rgba8ui",
+        gl::R32UI => "r32ui",
+        _ => "rgba8",
     }
 }
 fn primitive(primitive: u32) -> GLenum {
@@ -470,8 +493,8 @@ impl Renderer {
             fetch_sampler: 0,
             max_anisotropy,
             cube_map_arrays,
-            is_43: (major, minor) >= (4, 3),
-            has_sample_shading: major >= 4,
+            is_43: es::is_es() || (major, minor) >= (4, 3),
+            has_sample_shading: es::is_es() || major >= 4,
             newer_buffers: Vec::new(),
         };
         res.fetch_sampler = res.make_sampler(&SamplerSettings {
@@ -848,7 +871,7 @@ impl Renderer {
             7 => gl::TEXTURE_3D,
             _ => return 0,
         };
-        if !self.is_43 {
+        if !self.is_43 || !gl::TextureView::is_loaded() {
             return 0;
         }
         let (width, height) = original.size(level);
@@ -1115,7 +1138,8 @@ impl Renderer {
         ] {
             gl::TexParameteri(gl::TEXTURE_2D, name, value as GLint);
         }
-        if texture.format.is_srgb() {
+        // On Android, the compositor takes care of this.
+        if texture.format.is_srgb() && !es::is_es() {
             let (name, value) = (TEXTURE_SRGB_DECODE_EXT, SKIP_DECODE_EXT);
             gl::TexParameteri(gl::TEXTURE_2D, name, value as GLint);
         }
@@ -1294,6 +1318,7 @@ impl Renderer {
     }
 
     unsafe fn compile(stage: GLenum, source: &str) -> Result<GLuint, String> {
+        let source = &*es::convert_shader(source);
         let shader = gl::CreateShader(stage);
         let length = source.len() as GLint;
         gl::ShaderSource(shader, 1, &source.as_ptr().cast(), &length);
@@ -1471,6 +1496,12 @@ impl Renderer {
                 "void main() {\nif (any(greaterThanEqual(gl_GlobalInvocationID, cs_grid))) return;\n",
             );
         }
+        for (i, &format) in variant.images.iter().enumerate() {
+            source = source.replace(
+                &format!("layout(binding = {i}) writeonly"),
+                &format!("layout({}, binding = {i}) writeonly", image_format(format)),
+            );
+        }
         let compiled = Self::compile(gl::COMPUTE_SHADER, &source)?;
         let program = gl::CreateProgram();
         gl::AttachShader(program, compiled);
@@ -1516,6 +1547,18 @@ impl Renderer {
         }
         self.settle_everything();
         let commit = self.commit;
+        let mut images = Vec::new();
+        if let Some(Object::ComputePipeline(pipeline)) =
+            self.objects.get(&state.pipeline).filter(|_| es::is_es())
+        {
+            for image in &pipeline.shader.images {
+                let id = state.textures[2].get(&image.texture).unwrap_or(&0);
+                images.push(match self.objects.get(id) {
+                    Some(Object::Texture(texture)) => texture.format.internal,
+                    _ => gl::RGBA8,
+                });
+            }
+        }
         let Some(Object::ComputePipeline(pipeline)) = self.objects.get_mut(&state.pipeline) else {
             log!("Warning: Metal dispatch without a pipeline");
             return;
@@ -1537,6 +1580,7 @@ impl Renderer {
                 })
                 .collect(),
             is_partial: (0..3).any(|i| threads[i] % group[i] != 0),
+            images,
         };
         if !pipeline.programs.contains_key(&variant) {
             let program = Self::compile_compute(&pipeline.shader, &variant);
@@ -1938,6 +1982,15 @@ impl Renderer {
         let is_same = stencil == 0 || stencil == depth;
         gl::Disable(gl::SCISSOR_TEST);
         state.is_smooth = is_same && self.can_be_smooth(&color, depth);
+        // Graphics chips of phones can do it without other buffers.
+        let smooth_textures = es::smooth_textures().filter(|_| state.is_smooth);
+        let needs_content = (0..color.len()).any(|i| word(4 + i * 12) == 1)
+            || depth != 0 && word(depth_at + 3) == 1;
+        if smooth_textures.is_some() || es::is_es() && needs_content {
+            // OpenGL ES can't copy to multisampled buffers.
+            state.is_smooth = false;
+        }
+        let samples = self.settings.samples as GLsizei;
         for id in color.iter().map(|color| color.0).chain([depth, stencil]) {
             let Some(Object::Texture(texture)) = self.objects.get(&id) else {
                 continue;
@@ -1965,6 +2018,8 @@ impl Renderer {
         let count = args.next() as usize;
         let mut draw_buffers = [gl::NONE; 8];
         let mut clears = Vec::new();
+        // What doesn't have to be read from memory
+        let mut unneeded = Vec::new();
         for i in 0..count.min(8) {
             let [id, level, layer, load, store] = args.many();
             let resolve = args.many();
@@ -1985,6 +2040,15 @@ impl Renderer {
                 self.attach_smooth(attachment, id, load == 1);
             } else {
                 Self::attach(target, attachment, texture, level, layer);
+                if let Some(attach) = smooth_textures {
+                    attach(target, attachment, gl::TEXTURE_2D, texture.gl_texture, 0, samples);
+                }
+            }
+            if load == 0 {
+                unneeded.push(attachment);
+            }
+            if store == 0 {
+                state.discards.push(attachment);
             }
             self.count_change(id);
         }
@@ -2010,6 +2074,12 @@ impl Renderer {
                 self.attach_smooth(attachment, depth, depth_load == 1);
             } else {
                 Self::attach(target, attachment, texture, depth_level, depth_layer);
+                if let Some(attach) = smooth_textures {
+                    attach(target, attachment, gl::TEXTURE_2D, texture.gl_texture, 0, samples);
+                }
+            }
+            if depth_load == 0 {
+                unneeded.push(attachment);
             }
             self.count_change(depth);
         }
@@ -2033,7 +2103,28 @@ impl Renderer {
                 state.has_stencil = false;
             }
         }
-        let status = gl::CheckFramebufferStatus(target);
+        let mut status = gl::CheckFramebufferStatus(target);
+        if status != gl::FRAMEBUFFER_COMPLETE && smooth_textures.is_some() {
+            log!("Warning: this graphics driver can't draw smooth edges ({:#x})", status);
+            self.settings.samples = 1;
+            if let (Some(&(id, _)), Some(Object::Texture(depth_texture))) =
+                (color.first(), self.objects.get(&depth))
+            {
+                if let Some(Object::Texture(texture)) = self.objects.get(&id) {
+                    Self::attach(target, gl::COLOR_ATTACHMENT0, texture, 0, 0);
+                }
+                let attachment = if state.has_stencil {
+                    gl::DEPTH_STENCIL_ATTACHMENT
+                } else {
+                    gl::DEPTH_ATTACHMENT
+                };
+                Self::attach(target, attachment, depth_texture, 0, 0);
+            }
+            status = gl::CheckFramebufferStatus(target);
+        }
+        if es::is_es() && !unneeded.is_empty() {
+            gl::InvalidateFramebuffer(target, unneeded.len() as GLsizei, unneeded.as_ptr());
+        }
         if status != gl::FRAMEBUFFER_COMPLETE {
             log!("Warning: Metal render pass can't be set up ({:#x})", status);
         }
@@ -2073,6 +2164,12 @@ impl Renderer {
         gl::Disable(gl::SCISSOR_TEST);
         if state.is_smooth {
             self.finish_smooth();
+        }
+        if es::is_es() && !state.discards.is_empty() && state.resolve.is_empty() {
+            gl::BindFramebuffer(gl::FRAMEBUFFER, self.draw_framebuffer);
+            let discards = std::mem::take(&mut state.discards);
+            let count = discards.len() as GLsizei;
+            gl::InvalidateFramebuffer(gl::FRAMEBUFFER, count, discards.as_ptr());
         }
         for (i, [id, level, layer]) in std::mem::take(&mut state.resolve) {
             self.count_change(id);

@@ -437,6 +437,58 @@ pub(super) fn UIApplicationMain(
     let _: () = msg![env; run_loop run];
 }
 
+/// Tell the app's delegate and everything else that wants to know.
+fn announce(env: &mut Environment, method: &str, notification: &'static str) {
+    let pool: id = msg_class![env; NSAutoreleasePool new];
+    let ui_application: id = msg_class![env; UIApplication sharedApplication];
+    let delegate: id = msg![env; ui_application delegate];
+    if env
+        .objc
+        .object_has_method_named(&env.mem, delegate, method)
+    {
+        let selector = env.objc.lookup_selector(method).unwrap();
+        () = crate::objc::msg_send(env, (delegate, selector, ui_application));
+    }
+    let center: id = msg_class![env; NSNotificationCenter defaultCenter];
+    let name = get_static_str(env, notification);
+    () = msg![env; center postNotificationName:name object:ui_application userInfo:nil];
+    () = msg![env; pool drain];
+}
+
+/// The user does something else, for example because of closing the lid of a
+/// handheld. The app has to save now, because it might never be back.
+pub(super) fn suspend(env: &mut Environment) {
+    log!("The app is going to be in the background.");
+    announce(
+        env,
+        "applicationWillResignActive:",
+        UIApplicationWillResignActiveNotification,
+    );
+    announce(
+        env,
+        "applicationDidEnterBackground:",
+        UIApplicationDidEnterBackgroundNotification,
+    );
+    let user_defaults: id = msg_class![env; NSUserDefaults standardUserDefaults];
+    let _: bool = msg![env; user_defaults synchronize];
+    crate::audio::openal::set_paused(true);
+    env.window_mut().resume_event_polling();
+}
+pub(super) fn resume(env: &mut Environment) {
+    log!("The app is back.");
+    crate::audio::openal::set_paused(false);
+    announce(
+        env,
+        "applicationWillEnterForeground:",
+        UIApplicationWillEnterForegroundNotification,
+    );
+    announce(
+        env,
+        "applicationDidBecomeActive:",
+        UIApplicationDidBecomeActiveNotification,
+    );
+}
+
 /// Tell the app it's about to quit and then exit.
 pub(super) fn exit(env: &mut Environment) {
     let ui_application: id = msg_class![env; UIApplication sharedApplication];

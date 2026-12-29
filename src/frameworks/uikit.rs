@@ -132,9 +132,17 @@ pub fn handle_events(env: &mut Environment) -> Option<Instant> {
                 // We can usually handle this in time, so there won't be data
                 // loss, nor problems with background resource usage or audio.
                 // TODO: Handle this better.
-                log!("Handling app-will-resign-active event: exiting.");
-                ui_application::exit(env);
+                //
+                // Newer apps expect that they can continue later, so none of
+                // that is necessary for them.
+                if crate::abi64::is_64bit() {
+                    ui_application::suspend(env);
+                } else {
+                    log!("Handling app-will-resign-active event: exiting.");
+                    ui_application::exit(env);
+                }
             }
+            Event::AppDidBecomeActive => ui_application::resume(env),
             Event::AppWillTerminate => {
                 log!("Handling app-will-terminate event.");
                 ui_application::exit(env);

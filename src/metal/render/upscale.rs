@@ -333,7 +333,6 @@ impl Renderer {
             gl::Disable(capability);
         }
         gl::ColorMask(gl::TRUE, gl::TRUE, gl::TRUE, gl::TRUE);
-        #[cfg(not(target_os = "android"))]
         gl::PolygonMode(gl::FRONT_AND_BACK, gl::FILL);
         for index in 0..16 {
             gl::DisableVertexAttribArray(index);

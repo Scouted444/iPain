@@ -58,6 +58,27 @@ impl Drop for OpenALManager {
     }
 }
 
+/// Addresses of all devices that contexts have been created for
+static DEVICES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Pause all sound, for while the user does something else.
+pub fn set_paused(paused: bool) {
+    let mut devices = DEVICES.lock().unwrap();
+    devices.sort();
+    devices.dedup();
+    for &device in &*devices {
+        let device = device as *mut ALCdevice;
+        // SAFETY: This only does something with devices that are still open.
+        unsafe {
+            if paused {
+                al_sys::alcDevicePauseSOFT(device);
+            } else {
+                al_sys::alcDeviceResumeSOFT(device);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct OpenALContext {
     context: *mut ALCcontext,
@@ -89,6 +110,7 @@ impl OpenALContext {
             device,
             context
         );
+        DEVICES.lock().unwrap().push(device as usize);
         Ok(Self { context, device })
     }
 

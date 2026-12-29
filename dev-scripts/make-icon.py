@@ -161,6 +161,22 @@ def render(size):
     return Image.open(io.BytesIO(png.stdout)).convert("RGBA")
 
 
+def draw_for_android():
+    """Android cuts icons into a shape, so it needs more space around it."""
+    units, content = large()
+    size = 432
+    inner = 250
+    offset = (size - inner) / 2
+    scale = inner / units
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">'
+        f"<defs>{DEFS}</defs>"
+        f'<g transform="translate({offset} {offset}) scale({scale})">{content}</g></svg>'
+    )
+    png = subprocess.run(["rsvg-convert"], input=svg.encode(), stdout=subprocess.PIPE, check=True)
+    return Image.open(io.BytesIO(png.stdout)).convert("RGBA")
+
+
 def main():
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else RES
     sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
@@ -171,6 +187,8 @@ def main():
         sizes=[(size, size) for size in sizes],
         append_images=images[:-1],
     )
+    android = RES.parent / "android/res/drawable-nodpi/icon_foreground.png"
+    draw_for_android().save(android, optimize=True)
 
 
 if __name__ == "__main__":

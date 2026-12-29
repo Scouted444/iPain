@@ -63,7 +63,9 @@
 //!   - [EXT_texture_filter_anisotropic](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_filter_anisotropic.txt)
 //!   - [EXT_texture_lod_bias](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_lod_bias.txt)
 
+pub mod es;
 pub mod gles1_native;
+pub mod gles1_on_es3;
 pub mod gles1_on_gl2;
 mod gles_generic;
 pub mod present;
@@ -73,6 +75,7 @@ use touchHLE_gl_bindings::gl21compat as gl21compat_raw;
 pub use touchHLE_gl_bindings::gles11 as gles11_raw;
 
 use gles1_native::GLES1NativeContext;
+use gles1_on_es3::GLES1OnES3Context;
 use gles1_on_gl2::GLES1OnGL2Context;
 pub use gles_generic::GLESContext;
 pub use gles_generic::GLES;
@@ -86,6 +89,8 @@ pub enum GLESImplementation {
     GLES1Native,
     /// [gles1_on_gl2::GLES1OnGL2].
     GLES1OnGL2,
+    /// [gles1_on_es3::GLES1OnES3Context]. Only for iPain itself, not for apps.
+    GLES1OnES3,
 }
 impl GLESImplementation {
     /// List of OpenGL ES 1.1 implementations in order of preference.
@@ -104,6 +109,7 @@ impl GLESImplementation {
         match self {
             Self::GLES1Native => GLES1NativeContext::description(),
             Self::GLES1OnGL2 => GLES1OnGL2Context::description(),
+            Self::GLES1OnES3 => GLES1OnES3Context::description(),
         }
     }
     /// See [GLESContext::new].
@@ -117,6 +123,7 @@ impl GLESImplementation {
         match self {
             Self::GLES1Native => GLES1NativeContext::new(window).map(boxer),
             Self::GLES1OnGL2 => GLES1OnGL2Context::new(window).map(boxer),
+            Self::GLES1OnES3 => GLES1OnES3Context::new(window).map(boxer),
         }
     }
 }
@@ -138,7 +145,10 @@ pub fn create_gles1_ctx_no_parent_stack(
 ) -> Box<dyn GLESContext> {
     assert!(window.on_main_stack());
     log!("Creating an OpenGL ES 1.1 context:");
-    let list = if let Some(ref preference) = options.gles1_implementation {
+    // Before the app starts, this is about the one that iPain itself uses.
+    let list = if es::is_es() && window.needs_own_context() {
+        &[GLESImplementation::GLES1OnES3]
+    } else if let Some(ref preference) = options.gles1_implementation {
         std::slice::from_ref(preference)
     } else {
         GLESImplementation::GLES1_IMPLEMENTATIONS

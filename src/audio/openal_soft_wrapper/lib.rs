@@ -81,6 +81,10 @@ extern "C" {
     pub fn alcGetCurrentContext() -> *mut ALCcontext;
     pub fn alcGetContextsDevice(context: *mut ALCcontext) -> *mut ALCdevice;
 
+    /// From the extension `ALC_SOFT_pause_device`
+    pub fn alcDevicePauseSOFT(device: *mut ALCdevice);
+    pub fn alcDeviceResumeSOFT(device: *mut ALCdevice);
+
     pub fn alcGetError(device: *mut ALCdevice) -> ALCenum;
 
     pub fn alcGetString(device: *mut ALCdevice, param: ALCenum) -> *const ALCchar;

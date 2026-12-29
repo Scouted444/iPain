@@ -18,7 +18,7 @@ use crate::mem::{ConstPtr, ConstVoidPtr, Mem, MutPtr};
 use crate::modern::report_missing;
 use crate::objc::id;
 use crate::window::{GLContext, GLVersion, Window};
-use crate::gles::present::FpsCounter;
+use crate::gles::{es, present::FpsCounter};
 use crate::Environment;
 use touchHLE_gl_bindings::gl33core as gl;
 
@@ -58,9 +58,13 @@ fn with_renderer<T: Default>(
                     std::mem::drop(window.make_internal_gl_ctx_current());
                 }
                 window.set_share_with_current_context(is_shared);
-                let context = window
-                    .create_gl_context(GLVersion::GL43Core)
-                    .or_else(|_| window.create_gl_context(GLVersion::GL33Core));
+                let context = if es::is_es() {
+                    window.create_gl_context(GLVersion::GLES32)
+                } else {
+                    window
+                        .create_gl_context(GLVersion::GL43Core)
+                        .or_else(|_| window.create_gl_context(GLVersion::GL33Core))
+                };
                 window.set_share_with_current_context(false);
                 context.map(|context| (context, is_shared))
             };
@@ -78,7 +82,17 @@ fn with_renderer<T: Default>(
             };
             let renderer = unsafe {
                 window.make_gl_context_current(&context);
-                gl::load_with(|name| window.gl_get_proc_address(name));
+                es::load(window);
+                let mut version = [0; 2];
+                gl::GetIntegerv(gl::MAJOR_VERSION, &mut version[0]);
+                gl::GetIntegerv(gl::MINOR_VERSION, &mut version[1]);
+                if es::is_es() && version < [3, 2] {
+                    report_missing(format!(
+                        "Metal needs OpenGL ES 3.2, but this device only has {}.{}",
+                        version[0], version[1]
+                    ));
+                    return T::default();
+                }
                 Renderer::new(RenderSettings {
                     samples: options.antialiasing,
                     upscales_textures: options.upscales_textures,

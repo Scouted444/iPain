@@ -243,7 +243,14 @@ pub fn add(from: &Path, existing: &[(String, PathBuf)]) -> Result<App, String> {
         // Copy first, so that nothing is lost if that fails.
         let temporary = to.with_extension("part");
         let _ = delete(&temporary);
-        if let Err(e) = copy(from, &temporary) {
+        // The activity on Android has already made a copy.
+        let is_copy = from.parent().is_some_and(|folder| folder.ends_with("incoming/ready"));
+        let copied = if is_copy {
+            std::fs::rename(from, &temporary)
+        } else {
+            copy(from, &temporary)
+        };
+        if let Err(e) = copied {
             let _ = delete(&temporary);
             return Err(failed(e));
         }

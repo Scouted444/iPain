@@ -71,11 +71,27 @@ pub use touchHLE_version::*;
 /// This is the true entry point on Android (SDLActivity calls it after
 /// initialization). On other platforms the true entry point is in src/bin.rs.
 #[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn SDL_main(
-    _argc: std::ffi::c_int,
-    _argv: *const *const std::ffi::c_char,
+pub fn android_main(
+    argc: std::ffi::c_int,
+    argv: *const *const std::ffi::c_char,
 ) -> std::ffi::c_int {
+    // What the activity wants. Without a path, that's the library.
+    let mut args: Vec<String> = (0..argc as usize)
+        .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) })
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    args.retain(|arg| {
+        let Some(path) = arg.strip_prefix("--log-file=") else {
+            return true;
+        };
+        // This has to happen before anything is logged.
+        std::env::set_var(log::LOG_FILE_VARIABLE, path);
+        false
+    });
+    if args.is_empty() {
+        args.push(String::new());
+    }
+
     // Rust's default panic handler prints to stderr, but on Android that just
     // gets discarded, so we set a custom hook to make debugging easier.
     std::panic::set_hook(Box::new(|info| {
@@ -93,8 +109,7 @@ pub extern "C" fn SDL_main(
         }
     }));
 
-    // Empty args: brings up app picker.
-    match main([String::new()].into_iter()) {
+    match main(args.into_iter()) {
         Ok(_) => echo!("iPain finished"),
         Err(e) => echo!("iPain errored: {e:?}"),
     }

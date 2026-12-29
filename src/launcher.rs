@@ -9,6 +9,8 @@
 //! Every app runs in its own process. That way, one that crashes can't take
 //! this window with it, and its log can be used to explain what happened.
 
+#[cfg(target_os = "android")]
+mod android;
 mod canvas;
 mod library;
 mod themes;
@@ -17,11 +19,13 @@ use crate::image::Image;
 use canvas::{mix, Canvas, Color, Fonts, Picture, Rect};
 use library::{App, LastRun};
 use themes::{Background, Buttons, Labels, Theme, THEMES};
+use sdl2::controller::{Axis, Button};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -92,6 +96,15 @@ struct Library {
     theme: usize,
     /// Whether apps look like on an iPhone, which is easier for slow computers
     has_fast_picture: bool,
+    was_playing: bool,
+    /// Show which buttons of a gamepad do something.
+    has_gamepad: bool,
+    /// Where a finger has touched the home screen, and how far it was scrolled
+    /// then
+    drag: Option<(f32, f32)>,
+    is_dragging: bool,
+    /// The selected app could be somewhere outside of the window.
+    needs_to_be_visible: bool,
     is_choosing_theme: bool,
     /// Pictures of all themes
     previews: Vec<Canvas>,
@@ -135,7 +148,13 @@ fn choose_files() -> Result<Vec<PathBuf>, String> {
             .pick_files()
             .unwrap_or_default())
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        // The files appear in a folder that update() looks at.
+        android::send(android::PICK_FILES, &[]);
+        Ok(Vec::new())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         let output = Command::new("zenity")
             .args(["--file-selection", "--multiple", "--separator=\n"])
@@ -223,6 +242,11 @@ impl Library {
             home: None,
             theme: themes::load(),
             has_fast_picture: themes::load_picture(),
+            was_playing: false,
+            has_gamepad: false,
+            drag: None,
+            is_dragging: false,
+            needs_to_be_visible: false,
             is_choosing_theme: false,
             previews: Vec::new(),
             requests,
@@ -282,6 +306,19 @@ impl Library {
         let failed = |e: std::io::Error| format!("Couldn't start {}: {e}", app.name);
         let log = library::log_path(app);
         std::fs::create_dir_all(log.parent().unwrap()).map_err(failed)?;
+        #[cfg(target_os = "android")]
+        {
+            let log = format!("--log-file={}", log.display());
+            let mut args = vec![app.path.to_string_lossy().into_owned(), log];
+            args.extend(self.has_fast_picture.then(|| "--fast-picture".to_string()));
+            android::send(android::PLAY, &args);
+            self.last_run = None;
+            self.message = None;
+            self.was_playing = true;
+            return Ok(());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let child = Command::new(std::env::current_exe().map_err(failed)?)
             .arg(&app.path)
             .arg("--no-error-popup")
@@ -297,11 +334,29 @@ impl Library {
         self.last_run = None;
         self.message = None;
         Ok(())
+        }
+    }
+
+    /// The window is in front again. On Android, that's how we know that an app
+    /// has ended.
+    fn come_back(&mut self) {
+        if std::mem::take(&mut self.was_playing) {
+            self.select(self.selected.clone());
+            let crashed = self.last_run.as_ref().is_some_and(|run| run.crash.is_some());
+            if let Some(app) = self.selected_app().filter(|_| crashed) {
+                self.message = Some(format!("{} has stopped unexpectedly.", app.name));
+            }
+        }
     }
 
     /// Check for apps that aren't running anymore, and news from [worker].
     fn update(&mut self) -> bool {
         let mut changed = false;
+        #[cfg(target_os = "android")]
+        for file in android::new_files() {
+            self.add(file);
+            changed = true;
+        }
         let mut ended = Vec::new();
         self.running.retain(|path, child| match child.try_wait() {
             Ok(None) => true,
@@ -421,10 +476,18 @@ impl Library {
             .canonicalize()
             .map_err(|_| "There's no log yet.".to_string())?;
         let path = path.to_string_lossy();
+        #[cfg(target_os = "android")]
+        {
+            android::send(android::SHOW_TEXT, &[path.into_owned()]);
+            Ok(())
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         // Other programs on Windows don't understand this prefix.
         let path = path.strip_prefix("\\\\?\\").unwrap_or(&path);
         sdl2::url::open_url(&format!("file:///{}", path.trim_start_matches('/')))
             .map_err(|e| format!("Couldn't open {path}: {e}"))
+        }
     }
 
     fn remove(&mut self, window: &sdl2::video::Window) -> Result<(), String> {
@@ -563,6 +626,26 @@ impl Library {
         canvas.text(font, size, text, (rect.x, y), rect.width, true, text_color, 1);
         self.buttons.push((rect, action));
     }
+    /// What the buttons of a gamepad do
+    fn draw_legend(&self, canvas: &mut Canvas, height: f32) {
+        let theme = self.theme();
+        let size = self.fonts.size_factor;
+        let mut x = MARGIN + 6.0;
+        let y = height - 34.0;
+        for (letter, meaning) in [("A", "Play"), ("X", "Add app"), ("Y", "Theme")] {
+            let badge = Rect::new(x, y, 22.0, 22.0);
+            canvas.fill_round(badge, 11.0, theme.label, 1.0);
+            let ink = mix(theme.bottom, if theme.label == BLACK { WHITE } else { BLACK }, 0.5);
+            let bold = &self.fonts.bold;
+            let text_height = canvas.measure(bold, 12.5 * size, letter, 22.0).1;
+            let at = (x, y + (22.0 - text_height) / 2.0);
+            canvas.text(bold, 12.5 * size, letter, at, 22.0, true, ink, 1);
+            let width = canvas.measure(bold, 13.0 * size, meaning, 200.0).0 + 10.0;
+            self.label(canvas, 13.0, meaning, (x + 25.0, at.1), width);
+            x += 25.0 + width + 18.0;
+        }
+    }
+
     /// While themes are being chosen, everything else can't be used.
     fn action_at_is_allowed(&self, action: Action) -> bool {
         !self.is_choosing_theme || matches!(action, Action::CloseThemes)
@@ -583,6 +666,9 @@ impl Library {
             .pixels
             .copy_from_slice(&self.home.as_ref().unwrap().pixels);
         self.draw_icons(canvas);
+        if self.has_gamepad {
+            self.draw_legend(canvas, canvas.size().1);
+        }
         self.draw_sheet(canvas);
 
         let theme = self.theme();
@@ -859,10 +945,17 @@ impl Library {
             let (title, help) = if self.is_busy {
                 ("Reading your apps…", "")
             } else {
-                (
-                    "Drop an .ipa file here",
-                    "or click Add app. iPain keeps its own copy.",
-                )
+                if cfg!(target_os = "android") {
+                    (
+                        "No apps yet",
+                        "Tap Add app and pick an .ipa file. iPain keeps its own copy.",
+                    )
+                } else {
+                    (
+                        "Drop an .ipa file here",
+                        "or click Add app. iPain keeps its own copy.",
+                    )
+                }
             };
             self.label(canvas, 21.0, title, (0.0, middle.1 + 28.0), space);
             self.label(canvas, 13.0, help, (0.0, middle.1 + 62.0), space);
@@ -870,6 +963,14 @@ impl Library {
         }
         let rows = self.apps.len().div_ceil(columns);
         let largest = (rows as f32 * CELL.1 + MARGIN * 2.0 - (height - top)).max(0.0);
+        if std::mem::take(&mut self.needs_to_be_visible) {
+            let is_selected = |app: &App| Some(&app.path) == self.selected.as_ref();
+            if let Some(i) = self.apps.iter().position(is_selected) {
+                let row = MARGIN + (i / columns) as f32 * CELL.1;
+                let lowest = row + CELL.1 + MARGIN - (height - top);
+                self.scroll = self.scroll.clamp(lowest.min(row), row.max(lowest));
+            }
+        }
         self.scroll = self.scroll.clamp(0.0, largest);
         let cell_width = (space - MARGIN * 2.0) / columns as f32;
         if theme.background == Background::Wood {
@@ -1206,7 +1307,50 @@ impl Library {
         if let Some(app) = usize::try_from(new).ok().and_then(|new| self.apps.get(new)) {
             let path = app.path.clone();
             self.select(Some(path));
+            self.needs_to_be_visible = true;
         }
+    }
+
+    /// React to a button of a gamepad.
+    fn press(&mut self, button: Button, window: &sdl2::video::Window, columns: isize) {
+        if self.is_choosing_theme {
+            let count = THEMES.len();
+            let by = match button {
+                Button::DPadLeft => count - 1,
+                Button::DPadRight => 1,
+                Button::DPadUp => count - 3,
+                Button::DPadDown => 3,
+                Button::A | Button::B | Button::Y | Button::Start => {
+                    self.is_choosing_theme = false;
+                    return;
+                }
+                _ => return,
+            };
+            self.perform(Action::UseTheme((self.theme + by) % count), window);
+            return;
+        }
+        match button {
+            Button::DPadLeft => self.move_selection(-1),
+            Button::DPadRight => self.move_selection(1),
+            Button::DPadUp => self.move_selection(-columns),
+            Button::DPadDown => self.move_selection(columns),
+            Button::A | Button::Start => self.perform(Action::Play, window),
+            Button::B => self.perform(Action::CloseMessage, window),
+            Button::X => self.perform(Action::Add, window),
+            Button::Y => self.perform(Action::ShowThemes, window),
+            _ => (),
+        }
+    }
+}
+
+/// What a stick means, if it's used like a D-pad
+fn stick_direction(axis: Axis, value: i16) -> Option<Button> {
+    match (axis, value) {
+        (Axis::LeftX, ..=-20000) => Some(Button::DPadLeft),
+        (Axis::LeftX, 20000..) => Some(Button::DPadRight),
+        (Axis::LeftY, ..=-20000) => Some(Button::DPadUp),
+        (Axis::LeftY, 20000..) => Some(Button::DPadDown),
+        _ => None,
     }
 }
 
@@ -1215,7 +1359,24 @@ pub fn run() -> Result<(), String> {
     sdl2::hint::set("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
-    let scale = if cfg!(target_os = "windows") {
+    if cfg!(target_os = "android") {
+        sdl2::hint::set("SDL_IOS_ORIENTATIONS", "LandscapeLeft LandscapeRight");
+        sdl2::hint::set("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+        sdl2::hint::set("SDL_ACCELEROMETER_AS_JOYSTICK", "0");
+    }
+    // For testing on computers: pixels per point
+    let handheld = std::env::var("IPAIN_HANDHELD").ok();
+    let handheld = handheld.and_then(|density| density.parse::<f32>().ok());
+    let is_full_screen = cfg!(target_os = "android") || handheld.is_some();
+    let scale = if is_full_screen {
+        // Everything should be large enough for fingers, but the picker for
+        // themes has to fit too.
+        let (width, height) = video.display_bounds(0)?.size();
+        let short = width.min(height) as f32;
+        let density = handheld
+            .unwrap_or_else(|| video.display_dpi(0).map_or(1.0, |dpi| dpi.1 / 160.0));
+        density.clamp(short / 700.0, short / 450.0)
+    } else if cfg!(target_os = "windows") {
         video
             .display_dpi(0)
             .map_or(1.0, |(_, horizontal, _)| {
@@ -1229,8 +1390,15 @@ pub fn run() -> Result<(), String> {
             .unwrap_or(1.0)
     };
     let pixels = |size: f32| (size * scale) as u32;
-    let mut window = video
-        .window("iPain", pixels(980.0), pixels(640.0))
+    let mut builder = if is_full_screen {
+        let (width, height) = video.display_bounds(0)?.size();
+        let mut builder = video.window("iPain", width.max(height), width.min(height));
+        builder.fullscreen_desktop();
+        builder
+    } else {
+        video.window("iPain", pixels(980.0), pixels(640.0))
+    };
+    let mut window = builder
         .position_centered()
         .resizable()
         .build()
@@ -1239,9 +1407,14 @@ pub fn run() -> Result<(), String> {
     if let Ok(icon) = Image::from_bytes(include_bytes!("../res/icon.png")) {
         crate::window::set_window_icon(&mut window, icon);
     }
+    // Not having gamepads isn't a problem.
+    let gamepad_context = sdl.game_controller();
+    let mut gamepads = Vec::new();
+    let mut stick = None;
     let mut events = sdl.event_pump()?;
     let mut library = Library::new();
     let mut needs_drawing = true;
+    let mut came_back = Instant::now();
 
     loop {
         let first = events.wait_event_timeout(100);
@@ -1251,7 +1424,16 @@ pub fn run() -> Result<(), String> {
             let position = |x: i32, y: i32| (x as f32 / scale, y as f32 / scale);
             match event {
                 Event::Quit { .. } => return Ok(()),
-                Event::MouseMotion { x, y, .. } => library.mouse = position(x, y),
+                Event::MouseMotion { x, y, .. } => {
+                    library.mouse = position(x, y);
+                    if let Some((start, scroll)) = library.drag {
+                        let distance = start - library.mouse.1;
+                        library.is_dragging |= distance.abs() > 10.0;
+                        if library.is_dragging {
+                            library.scroll = scroll + distance;
+                        }
+                    }
+                }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
                     x,
@@ -1262,6 +1444,10 @@ pub fn run() -> Result<(), String> {
                     library.mouse = position(x, y);
                     let action = library.action_at(library.mouse);
                     library.pressed = action;
+                    library.is_dragging = false;
+                    if matches!(action, None | Some(Action::Select(_))) {
+                        library.drag = Some((library.mouse.1, library.scroll));
+                    }
                     match action {
                         Some(Action::Select(_)) if clicks == 2 => {
                             library.perform(Action::Play, &window)
@@ -1276,6 +1462,7 @@ pub fn run() -> Result<(), String> {
                     y,
                     ..
                 } => {
+                    library.drag = None;
                     let action = library.action_at(position(x, y));
                     let pressed = library.pressed.take();
                     if let Some(action) = action.filter(|_| action == pressed) {
@@ -1288,7 +1475,7 @@ pub fn run() -> Result<(), String> {
                 Event::KeyDown {
                     keycode: Some(key), ..
                 } if library.is_choosing_theme => {
-                    if matches!(key, Keycode::Escape | Keycode::Return) {
+                    if matches!(key, Keycode::Escape | Keycode::Return | Keycode::AcBack) {
                         library.is_choosing_theme = false;
                     }
                 }
@@ -1296,6 +1483,7 @@ pub fn run() -> Result<(), String> {
                     keycode: Some(key), ..
                 } => match key {
                     Keycode::Return => library.perform(Action::Play, &window),
+                    Keycode::AcBack => return Ok(()),
                     Keycode::Delete => library.perform(Action::Remove, &window),
                     Keycode::Left => library.move_selection(-1),
                     Keycode::Right => library.move_selection(1),
@@ -1310,6 +1498,42 @@ pub fn run() -> Result<(), String> {
                     }
                     _ => (),
                 },
+                Event::ControllerDeviceAdded { which, .. } => {
+                    if let Ok(context) = &gamepad_context {
+                        gamepads.extend(context.open(which).ok());
+                    }
+                }
+                Event::ControllerDeviceRemoved { which, .. } => {
+                    gamepads.retain(|gamepad| gamepad.instance_id() != which);
+                    library.has_gamepad &= !gamepads.is_empty();
+                }
+                Event::ControllerButtonDown { button, .. } => {
+                    library.has_gamepad = true;
+                    let columns = library.grid(window.size().0 as f32 / scale).0 as isize;
+                    library.press(button, &window, columns);
+                }
+                Event::ControllerAxisMotion { axis, value, .. }
+                    if matches!(axis, Axis::LeftX | Axis::LeftY) =>
+                {
+                    let direction = stick_direction(axis, value);
+                    // It has to be let go before it counts again.
+                    if let (Some(button), None) = (direction, stick) {
+                        library.has_gamepad = true;
+                        let columns = library.grid(window.size().0 as f32 / scale).0 as isize;
+                        library.press(button, &window, columns);
+                        stick = Some(axis);
+                    } else if direction.is_none() && stick == Some(axis) {
+                        stick = None;
+                    }
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                }
+                | Event::AppDidEnterForeground { .. } => {
+                    library.come_back();
+                    came_back = Instant::now();
+                }
                 Event::DropFile { filename, .. } => library.add(PathBuf::from(filename)),
                 Event::Window {
                     win_event: WindowEvent::Leave,
@@ -1319,22 +1543,39 @@ pub fn run() -> Result<(), String> {
             }
         }
         needs_drawing |= library.update();
+        // On Android, it takes a moment until something can be seen again.
+        needs_drawing |= is_full_screen && came_back.elapsed() < Duration::from_secs(1);
         if !std::mem::take(&mut needs_drawing) {
             continue;
         }
-        let mut surface = window.surface(&events)?;
-        let (width, height) = surface.size();
-        let mut canvas = Canvas::new(width as usize, height as usize, scale);
-        library.draw(&mut canvas);
-        let mut drawn = sdl2::surface::Surface::from_data(
-            &mut canvas.pixels,
-            width,
-            height,
-            width * 4,
-            sdl2::pixels::PixelFormatEnum::RGB888,
-        )?;
-        let _ = drawn.set_blend_mode(sdl2::render::BlendMode::None);
-        drawn.blit(None, &mut surface, None)?;
-        surface.finish()?;
+        if let Err(e) = show(&window, &events, scale, &mut library) {
+            // The window can get another size or go away in the meantime.
+            log_dbg!("The library couldn't be drawn: {}", e);
+            needs_drawing = true;
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
+}
+
+/// Draw the library in the window.
+fn show(
+    window: &sdl2::video::Window,
+    events: &sdl2::EventPump,
+    scale: f32,
+    library: &mut Library,
+) -> Result<(), String> {
+    let mut surface = window.surface(events)?;
+    let (width, height) = surface.size();
+    let mut canvas = Canvas::new(width as usize, height as usize, scale);
+    library.draw(&mut canvas);
+    let mut drawn = sdl2::surface::Surface::from_data(
+        &mut canvas.pixels,
+        width,
+        height,
+        width * 4,
+        sdl2::pixels::PixelFormatEnum::RGB888,
+    )?;
+    let _ = drawn.set_blend_mode(sdl2::render::BlendMode::None);
+    drawn.blit(None, &mut surface, None)?;
+    surface.finish()
 }

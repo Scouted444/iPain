@@ -179,6 +179,8 @@ pub enum Event {
     /// OS has informed touchHLE it will soon become inactive.
     /// (iOS `applicationWillResignActive:`, Android `onPause()`)
     AppWillResignActive,
+    /// The user is back.
+    AppDidBecomeActive,
     /// OS has informed touchHLE it will soon terminate.
     /// (iOS `applicationWillTerminate:`, Android `onDestroy()`)
     AppWillTerminate,
@@ -211,6 +213,8 @@ pub enum GLVersion {
     /// 2 and 3.
     GL33Compat,
     GL43Compat,
+    /// OpenGL ES 3.2. This is used instead of all desktop versions on Android.
+    GLES32,
 }
 
 /// What keys do in apps that support controllers. The positions are those of a US
@@ -239,6 +243,10 @@ const STICK_KEYS: [[Scancode; 4]; 2] = [
 const TRIGGER_KEYS: [Scancode; 2] = [Scancode::Z, Scancode::X];
 /// How far a stick is pushed while Shift is pressed
 const SLOW_STICK: f32 = 0.45;
+/// Numbers that SDL gives to L2 and R2 on Android if they're buttons
+#[cfg(target_os = "android")]
+const ANDROID_TRIGGER_BUTTONS: [u8; 2] = [15, 16];
+
 /// Games look at a controller once per frame, so when a game is slow, it wouldn't
 /// notice a key that's pressed only briefly.
 const SHORTEST_PRESS: Duration = Duration::from_millis(120);
@@ -373,11 +381,10 @@ impl Window {
             // It's important to set context version BEFORE window creation
             // ref. https://wiki.libsdl.org/SDL2/SDL_GLattr
             let attr = video_ctx.gl_attr();
-            attr.set_context_version(1, 1);
+            attr.set_context_version(3, 2);
             attr.set_context_profile(sdl2::video::GLProfile::GLES);
 
-            // Disable blocking of event loop when app is paused.
-            sdl2::hint::set("SDL_ANDROID_BLOCK_ON_PAUSE", "0");
+            sdl2::hint::set("SDL_ACCELEROMETER_AS_JOYSTICK", "0");
         }
 
         // On Windows, avoid being stretched (blurry) on high-DPI screens
@@ -456,7 +463,7 @@ impl Window {
             // Sanity check
             let gl_attr = video_ctx.gl_attr();
             debug_assert_eq!(gl_attr.context_profile(), sdl2::video::GLProfile::GLES);
-            debug_assert_eq!(gl_attr.context_version(), (1, 1));
+            debug_assert_eq!(gl_attr.context_version(), (3, 2));
         }
 
         if let Some(icon) = icon {
@@ -893,6 +900,13 @@ impl Window {
                         }
                     }
                 }
+                #[cfg(target_os = "android")]
+                E::JoyButtonDown { button_idx, .. } | E::JoyButtonUp { button_idx, .. }
+                    if ANDROID_TRIGGER_BUTTONS.contains(&button_idx) =>
+                {
+                    controller_updated = true;
+                    continue;
+                }
                 E::ControllerAxisMotion { axis, .. } => {
                     controller_updated = true;
                     let Some((x, y, w, h)) = options.stick_to_touch else {
@@ -942,6 +956,7 @@ impl Window {
                     self.enable_event_polling = false;
                     continue;
                 }
+                E::AppDidEnterForeground { .. } => Event::AppDidBecomeActive,
                 E::AppTerminating { .. } => {
                     log!("Received app-will-terminate event.");
                     assert!(self.high_priority_event.is_none());
@@ -1203,6 +1218,21 @@ impl Window {
                 let value = f32::from(controller.axis(axis)) / f32::from(i16::MAX) * direction;
                 if value.abs() > options.deadzone {
                     state.axes[i] = value.clamp(-1.0, 1.0);
+                }
+                // Handhelds can be set to triggers that are only on or off, which
+                // are buttons that SDL doesn't expect on Android.
+                #[cfg(target_os = "android")]
+                if i >= 4 && value.abs() <= options.deadzone {
+                    let button = ANDROID_TRIGGER_BUTTONS[i - 4];
+                    // SAFETY: SDL checks whether the joystick and button exist.
+                    let is_pressed = unsafe {
+                        let id = controller.instance_id() as i32;
+                        let joystick = sdl2_sys::SDL_JoystickFromInstanceID(id);
+                        sdl2_sys::SDL_JoystickGetButton(joystick, button.into()) != 0
+                    };
+                    if is_pressed {
+                        state.axes[i] = 1.0;
+                    }
                 }
             }
         }
@@ -1500,6 +1530,10 @@ impl Window {
                 attr.set_context_version(1, 1);
                 attr.set_context_profile(sdl2::video::GLProfile::GLES);
             }
+            GLVersion::GLES32 => {
+                attr.set_context_version(3, 2);
+                attr.set_context_profile(sdl2::video::GLProfile::GLES);
+            }
             GLVersion::GL21Compat => {
                 attr.set_context_version(2, 1);
                 attr.set_context_profile(sdl2::video::GLProfile::Compatibility);
@@ -1522,7 +1556,17 @@ impl Window {
             }
         }
 
-        let gl_ctx = self.window.gl_create_context()?;
+        let mut gl_ctx = self.window.gl_create_context();
+        if matches!(version, GLVersion::GLES32) {
+            // The compositor and some apps are fine with less.
+            for minor in [1, 0] {
+                if gl_ctx.is_err() {
+                    attr.set_context_version(3, minor);
+                    gl_ctx = self.window.gl_create_context();
+                }
+            }
+        }
+        let gl_ctx = gl_ctx?;
         // The run loop takes care of the timing. If showing a frame waited for
         // the monitor, the app couldn't do anything in the meantime.
         let _ = self
@@ -1772,6 +1816,16 @@ impl Window {
         let x = (screen_width - scaled_width) / 2;
         let y = (screen_height - scaled_height) / 2;
         (x, y, scaled_width, scaled_height)
+    }
+
+    /// Get events again after [Event::AppWillResignActive]. On Android, SDL then
+    /// waits until the user is back.
+    pub fn resume_event_polling(&mut self) {
+        self.enable_event_polling = true;
+    }
+
+    pub fn needs_own_context(&self) -> bool {
+        self.internal_gl_ins.is_none()
     }
 
     /// See [Options::scale_hack] and [Options::native_scale].

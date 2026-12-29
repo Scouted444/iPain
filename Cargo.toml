@@ -2,6 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 [workspace]
+members = ["android/native"]
+default-members = ["."]
 
 [workspace.package]
 version = "2.7.0"
@@ -25,6 +27,8 @@ path = "src/bin.rs"
 [features]
 default = ["static"]
 static = ["sdl2/bundled", "sdl2/static-link", "touchHLE_openal_soft_wrapper/static"]
+# SDL has to be a library of its own there, because the Java part loads it.
+android = ["sdl2/bundled", "touchHLE_openal_soft_wrapper/static"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

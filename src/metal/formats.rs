@@ -97,6 +97,8 @@ pub fn pixel_format(format: u32) -> Option<Format> {
         32 => plain(RG8_SNORM, RG, BYTE, 2),
         33 => plain(RG8UI, RG_INTEGER, UNSIGNED_BYTE, 2),
         34 => plain(RG8I, RG_INTEGER, BYTE, 2),
+        // Desktop OpenGL only has this since version 4.1.
+        40 if crate::gles::es::is_es() => plain(RGB565, RGB, UNSIGNED_SHORT_5_6_5, 2),
         40 => plain(RGB8, RGB, UNSIGNED_SHORT_5_6_5, 2),
         41 => plain(RGB5_A1, RGBA, UNSIGNED_SHORT_5_5_5_1, 2),
         42 => plain(RGBA4, RGBA, UNSIGNED_SHORT_4_4_4_4, 2),

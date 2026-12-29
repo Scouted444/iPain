@@ -26,6 +26,7 @@ use crate::abi64::is_64bit;
 use crate::dyld::{export_c_func, export_c_func_aliased, FunctionExports, HostFunction};
 use crate::frameworks::core_animation::ca_eagl_layer::present_pixels;
 use crate::mem::{ConstPtr, ConstVoidPtr, MutPtr, MutVoidPtr, Ptr};
+use crate::gles::es;
 use crate::metal::formats::{pixel_format, Format};
 use crate::modern::report_missing;
 use crate::objc::{id, msg, nil};
@@ -83,11 +84,15 @@ impl Context {
                 unsafe { window.make_gl_context_current(&share.context) };
                 window.set_share_with_current_context(true);
             }
-            let context = window
-                .create_gl_context(GLVersion::GL43Compat)
-                .or_else(|_| window.create_gl_context(GLVersion::GL33Compat))
-                // Some drivers create the newest one when asked for this.
-                .or_else(|_| window.create_gl_context(GLVersion::GL21Compat));
+            let context = if es::is_es() {
+                window.create_gl_context(GLVersion::GLES32)
+            } else {
+                window
+                    .create_gl_context(GLVersion::GL43Compat)
+                    .or_else(|_| window.create_gl_context(GLVersion::GL33Compat))
+                    // Some drivers create the newest one when asked for this.
+                    .or_else(|_| window.create_gl_context(GLVersion::GL21Compat))
+            };
             window.set_share_with_current_context(false);
             let context = match context {
                 Ok(context) => context,
@@ -98,7 +103,7 @@ impl Context {
             };
             unsafe {
                 window.make_gl_context_current(&context);
-                gl::load_with(|name| window.gl_get_proc_address(name));
+                es::load(window);
                 gl::Enable(VERTEX_PROGRAM_POINT_SIZE);
                 gl::Enable(POINT_SPRITE);
                 if gl::GenSamplers::is_loaded() {
@@ -677,7 +682,12 @@ fn glShaderSource(
     }
     // The length can include the null byte at the end.
     source.retain(|&byte| byte != 0);
-    let source = to_desktop(&String::from_utf8_lossy(&source));
+    let source = String::from_utf8_lossy(&source);
+    let source = if es::is_es() {
+        source.into_owned()
+    } else {
+        to_desktop(&source)
+    };
     let (pointer, length) = (source.as_ptr().cast(), source.len() as GLint);
     unsafe { gl::ShaderSource(shader, 1, &pointer, &length) };
 }
@@ -1014,6 +1024,9 @@ const LUMINANCE_ALPHA: GLenum = 0x190a;
 
 /// Get the desktop's internal format, format and type.
 fn texture_format(internal: GLenum, format: GLenum, kind: GLenum) -> (GLenum, GLenum, GLenum) {
+    if es::is_es() && matches!(internal, ALPHA | LUMINANCE | LUMINANCE_ALPHA) {
+        return (internal, format, kind);
+    }
     let kind = if kind == HALF_FLOAT_OES {
         gl::HALF_FLOAT
     } else {
@@ -1050,7 +1063,7 @@ fn sized_format(internal: GLenum) -> GLenum {
     match internal {
         gl::BGRA | BGRA8_EXT => gl::RGBA8,
         // Only newer versions have it.
-        gl::RGB565 => gl::RGB8,
+        gl::RGB565 if !es::is_es() => gl::RGB8,
         _ => internal,
     }
 }
@@ -1328,6 +1341,10 @@ fn glTexStorage2D(env: &mut Environment, target: u32, levels: i32, internal: u32
     if context(env).is_none() {
         return;
     }
+    if es::is_es() {
+        unsafe { gl::TexStorage2D(target, levels, sized_format(internal), width, height) };
+        return;
+    }
     let internal = storage_format(internal);
     // Like this, it works with older versions too, and also with the older
     // formats.
@@ -1349,6 +1366,11 @@ fn glTexStorage2D(env: &mut Environment, target: u32, levels: i32, internal: u32
 }
 fn glTexStorage3D(env: &mut Environment, target: u32, levels: i32, internal: u32, width: i32, height: i32, depth: i32) {
     if context(env).is_none() {
+        return;
+    }
+    if es::is_es() {
+        let internal = sized_format(internal);
+        unsafe { gl::TexStorage3D(target, levels, internal, width, height, depth) };
         return;
     }
     let internal = storage_format(internal);

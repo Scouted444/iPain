@@ -10,6 +10,8 @@ Drag in an .ipa file, press Play, and it runs in a window on your PC.
 
 Get **iPain-windows.zip** from the [latest release](https://github.com/Scouted444/iPain/releases/latest). Unzip it anywhere and start `iPain.exe`.
 
+On Android, get **iPain-android.apk** from the same page and open it. See [Android](#android).
+
 Updating? Copy the `apps` and `data` folders from your old iPain into the new one to keep your games and saves.
 
 ![The iPain library with six apps](docs/images/library.png)
@@ -40,6 +42,17 @@ Games that support game controllers also work with the keyboard, or with a real 
 You can change keys for each game with `--key=` in `iPain_options.txt`. `OPTIONS_HELP.txt` explains how.
 
 In other apps, hold the right mouse button and move the mouse to tilt the phone.
+
+
+## Android
+
+iPain also runs on phones, tablets and handhelds with Android 9 or later, a 64-bit ARM processor and OpenGL ES 3.2. It's made with the AYN Thor in mind.
+
+Tap **Add app** and pick an `.ipa` file, or open one with iPain in a file manager. Built-in and other gamepads work like in the table above, with the letters that are printed on the buttons. They also work in the library: A plays, X adds an app and Y shows the themes.
+
+Closing the lid or switching to another app pauses the game. It saves first, like on an iPhone. Press Back twice to quit.
+
+To take your saves along, connect the device to a computer and copy the `data` folder of the Windows version to `Android/data/com.scouted444.ipain/files`.
 
 ## What runs
 
