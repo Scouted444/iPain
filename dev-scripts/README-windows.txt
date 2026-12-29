@@ -1,44 +1,37 @@
-iPain 2.1
-==========
+iPain
+=====
 
-Start iPain.exe. Three demo apps are already there: Controls,
-Cubes and Swarm.
+Start iPain.exe. Four small demo apps are already there.
 
-To add an app, drag its .ipa file into the window, or click "Add app...".
-Click an app to see whether it can run, and double-click it to start it.
+To add an app, drag its .ipa file into the window or click "Add app".
+Click an app to select it, then press Play.
 
-In an app, the left mouse button is your finger. Hold down the right mouse
-button and move the mouse to tilt the device.
+In an app, the left mouse button is your finger. Hold the right button and
+move the mouse to tilt the phone.
+
+Unity games can take a minute to start the first time.
 
 
-What runs
----------
-- Apps in Objective-C, C, C++ and Swift, 32-bit (iOS 2 to 4) and 64-bit (up
-  to iOS 15), as long as they only use parts of iOS that iPain has.
-- Graphics with UIKit, OpenGL ES 1.1, 2 and 3, and Metal.
-- Some Unity games. The first start can take a minute.
+If an app doesn't work
+----------------------
+Click it in the library to see why it stopped.
 
-What doesn't
-------------
-- Apps with a SwiftUI interface.
-- Apps straight from the App Store, because those are encrypted.
-- Apple Arcade, Game Center, purchases, and videos.
-- Storyboards and many other things. After running an app,
-  iPain lists what it was missing.
+These don't work yet: SwiftUI, storyboards, video, purchases, Game Center.
+Encrypted apps straight from the App Store don't work either.
+
+You need a graphics card with OpenGL 3.3. Some games, like Swarm, need 4.3.
+If the picture looks wrong, update your graphics driver.
 
 
 Files
 -----
-apps                 apps in the library
+apps                 your apps
 data                 what apps have saved
-logs                 what happened when an app ran last
-iPain_options.txt   settings for single apps, explained in OPTIONS_HELP.txt
+logs                 the log of each app's last run
+iPain_options.txt    settings for single apps (see OPTIONS_HELP.txt)
 
-Nothing is stored anywhere else. To uninstall iPain, delete its folder.
+Everything stays in this folder. To uninstall iPain, delete it.
 
-Metal needs a graphics card with OpenGL 3.3, which is anything from the last
-15 years or so. Some games, like Swarm, need OpenGL 4.3. Update the drivers of
-your graphics card if they don't work.
 
-iPain is based on touchHLE (https://touchhle.org/), but it isn't touchHLE:
-please don't report problems with it there.
+iPain is based on touchHLE (https://touchhle.org/). Please don't report
+iPain problems there.
