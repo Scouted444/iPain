@@ -32,6 +32,8 @@ pub(super) struct State {
     /// Objects currently being deallocated whose guest memory needs to outlive
     /// the `dealloc` method, because `.cxx_destruct` must run afterwards.
     pub(super) deferred_free: HashSet<id>,
+    /// New objects with C++ members that haven't been constructed yet.
+    unconstructed: HashSet<id>,
     associations: HashMap<id, HashMap<u32, (id, u32)>>,
 }
 
@@ -78,11 +80,25 @@ impl ObjC {
     /// Collect the `.cxx_destruct` methods that need to run for an object, most
     /// derived class first.
     fn destructors_for(&self, object: id, mem: &Mem) -> Vec<(IMP, SEL)> {
-        let Some(sel) = self.lookup_selector(".cxx_destruct") else {
+        self.cxx_methods(".cxx_destruct", ObjC::read_isa(object, mem))
+    }
+
+    /// Remember that a new object has C++ members, see [construct_cxx_members].
+    pub(super) fn note_new_object(&mut self, object: id, class: Class) {
+        // Most objects are of the emulator's own classes.
+        if !self.cxx_methods(".cxx_construct", class).is_empty() {
+            self.arc.unconstructed.insert(object);
+        }
+    }
+
+    /// Get the methods with this name of a class and all its superclasses. The
+    /// compiler makes them for classes with members that need it.
+    fn cxx_methods(&self, name: &str, class: Class) -> Vec<(IMP, SEL)> {
+        let Some(sel) = self.lookup_selector(name) else {
             return Vec::new();
         };
         let mut res = Vec::new();
-        let mut class = ObjC::read_isa(object, mem);
+        let mut class = class;
         while class != nil {
             let Some(&ClassHostObject {
                 superclass,
@@ -103,9 +119,29 @@ impl ObjC {
     }
 }
 
+/// If an object is new, call the constructors of the C++ objects that are part
+/// of it. This is the counterpart of `.cxx_destruct`. It can't happen as part of
+/// [ObjC::alloc_object], because that can't call the app.
+pub fn construct_cxx_members(env: &mut Environment, object: id) -> id {
+    if object == nil || !env.objc.arc.unconstructed.remove(&object) {
+        return object;
+    }
+    let class = ObjC::read_isa(object, &env.mem);
+    let constructors = env.objc.cxx_methods(".cxx_construct", class);
+    // Superclasses first
+    for (imp, sel) in constructors.into_iter().rev() {
+        let IMP::Guest(guest_imp) = imp else {
+            unreachable!()
+        };
+        let _: id = guest_imp.call_from_host(env, (object, sel));
+    }
+    object
+}
+
 /// Clear weak references to an object, and release what's associated with it.
 pub(super) fn forget_object(env: &mut Environment, object: id) {
     env.objc.clear_weak_refs(object, &mut env.mem);
+    env.objc.arc.unconstructed.remove(&object);
     if let Some(associated) = env.objc.arc.associations.remove(&object) {
         for (value, policy) in associated.into_values() {
             if policy != OBJC_ASSOCIATION_ASSIGN {
@@ -281,7 +317,8 @@ fn objc_alloc(env: &mut Environment, class: Class) -> id {
 }
 fn objc_allocWithZone(env: &mut Environment, class: Class) -> id {
     let zone: MutVoidPtr = Ptr::null();
-    msg![env; class allocWithZone:zone]
+    let object: id = msg![env; class allocWithZone:zone];
+    construct_cxx_members(env, object)
 }
 fn objc_alloc_init(env: &mut Environment, class: Class) -> id {
     let object: id = msg![env; class alloc];

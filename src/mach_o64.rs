@@ -511,7 +511,9 @@ pub fn load(bytes: &[u8], mem: &mut Mem, name: String, load_addr: u32) -> Res<Ma
                 let fileoff = command.u64(40)? as usize;
                 let filesize = command.u64(48)? as usize;
                 loader.segments.push(Segment { vmaddr });
-                if segment_name == "__PAGEZERO" || segment_name == "__LINKEDIT" {
+                // Everything else has to be there, even __LINKEDIT: some libraries
+                // look up names in the symbol tables of others (fishhook does).
+                if segment_name == "__PAGEZERO" {
                     continue;
                 }
                 let addr = loader.slide(vmaddr);

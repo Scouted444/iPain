@@ -144,11 +144,10 @@ pub const CLASSES: ClassExports = objc_classes! {
     match *env.objc.borrow(this) {
         // FIXME: don't assume URL is already absolute
         NSURLHostObject::FileURL { ns_string, .. } => ns_string,
-        NSURLHostObject::OtherURL { ns_string } => {
-            // TODO: full RFC 1808 resolution
-            assert!(to_rust_string(env, ns_string).starts_with("http"));
-            ns_string
-        },
+        // Any kind of URL can be here, for example `mailto:` or one of an app.
+        // Without a base URL, a relative one stays as it is.
+        // TODO: full RFC 1808 resolution
+        NSURLHostObject::OtherURL { ns_string } => ns_string,
     }
 }
 

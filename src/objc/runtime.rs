@@ -551,12 +551,30 @@ pub(super) fn add_category_protocols(objc: &mut ObjC, mem: &Mem, class: Class, l
             .extend(protocols);
     }
 }
+/// The emulator's own classes don't say which protocols they conform to, but it
+/// follows from their methods. Swift won't use a class as something that can be
+/// copied otherwise, for example `NSMutableURLRequest` for its `URLRequest`.
+fn conforms_because_of_methods(env: &Environment, class: Class, protocol: &[u8]) -> bool {
+    let methods: &[&str] = match protocol {
+        b"NSCopying" => &["copyWithZone:"],
+        b"NSMutableCopying" => &["mutableCopyWithZone:"],
+        b"NSCoding" => &["initWithCoder:", "encodeWithCoder:"],
+        b"NSFastEnumeration" => &["countByEnumeratingWithState:objects:count:"],
+        _ => return false,
+    };
+    methods
+        .iter()
+        .all(|method| env.objc.class_has_method_named(class, method))
+}
 /// `+[NSObject conformsToProtocol:]`
 pub fn conforms_to_protocol(env: &Environment, class: Class, protocol: ConstVoidPtr) -> bool {
     if protocol.is_null() {
         return false;
     }
     let name = protocol_name(env, protocol.cast());
+    if is_real_class(env, class) && conforms_because_of_methods(env, class, &name) {
+        return true;
+    }
     let mut class = class;
     while is_real_class(env, class) {
         if class_protocols(env, class)
@@ -577,6 +595,7 @@ fn class_conformsToProtocol(env: &mut Environment, class: Class, protocol: Proto
     class_protocols(env, class)
         .into_iter()
         .any(|protocol| protocol_matches(env, protocol, &name))
+        || conforms_because_of_methods(env, class, &name)
 }
 fn class_addProtocol(env: &mut Environment, class: Class, protocol: Protocol) -> bool {
     if class_conformsToProtocol(env, class, protocol) || protocol.is_null() {
@@ -782,7 +801,7 @@ fn class_createInstance(env: &mut Environment, class: Class, extra: GuestUSize) 
     env.objc
         .borrow_mut::<ClassHostObject>(class)
         .instance_size -= extra;
-    object
+    super::construct_cxx_members(env, object)
 }
 fn object_dispose(env: &mut Environment, object: id) -> id {
     if object != nil {

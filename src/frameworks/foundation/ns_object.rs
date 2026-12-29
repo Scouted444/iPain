@@ -32,11 +32,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation NSObject
 
 + (id)alloc {
-    msg![env; this allocWithZone:(MutVoidPtr::null())]
+    let object: id = msg![env; this allocWithZone:(MutVoidPtr::null())];
+    crate::objc::construct_cxx_members(env, object)
 }
 + (id)allocWithZone:(NSZonePtr)_zone { // struct _NSZone*
     log_dbg!("[{:?} allocWithZone:]", this);
-    env.objc.alloc_object(this, Box::new(TrivialHostObject), &mut env.mem)
+    let object = env.objc.alloc_object(this, Box::new(TrivialHostObject), &mut env.mem);
+    crate::objc::construct_cxx_members(env, object)
 }
 
 + (id)new {

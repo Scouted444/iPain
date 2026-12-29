@@ -748,6 +748,50 @@ pub fn strftime(
                 // TODO: return the current timezone
                 res.extend_from_slice(b"GMT");
             }
+            b'z' => {
+                // For 64-bit apps, this is 8 bytes long and aligned.
+                let offset = if crate::abi64::is_64bit() {
+                    env.mem.read(time_ptr.cast::<i32>() + 10)
+                } else {
+                    time_val.tm_gmtoff
+                };
+                let minutes = offset / 60;
+                let sign = if minutes < 0 { '-' } else { '+' };
+                let minutes = minutes.abs();
+                let formatted = format!("{}{:02}{:02}", sign, minutes / 60, minutes % 60);
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'y' => {
+                let formatted = format!("{:02}", time_val.tm_year.rem_euclid(100));
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'j' => {
+                let formatted = format!("{:03}", time_val.tm_yday + 1);
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'e' => {
+                let formatted = format!("{:2}", { time_val.tm_mday });
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'F' => {
+                let formatted = format!(
+                    "{}-{:02}-{:02}",
+                    time_val.tm_year + 1900,
+                    time_val.tm_mon + 1,
+                    { time_val.tm_mday }
+                );
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'T' => {
+                let formatted = format!(
+                    "{:02}:{:02}:{:02}",
+                    { time_val.tm_hour },
+                    { time_val.tm_min },
+                    { time_val.tm_sec }
+                );
+                res.extend_from_slice(formatted.as_bytes());
+            }
+            b'%' => res.push(b'%'),
             b'#' => {
                 // macOS seems to skip that completly
                 res.extend_from_slice(b"#");

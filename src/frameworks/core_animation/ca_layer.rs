@@ -512,6 +512,16 @@ pub const CLASSES: ClassExports = objc_classes! {
     let int_width = (size.width * scale).round() as GuestUSize;
     let int_height = (size.height * scale).round() as GuestUSize;
 
+    // There's nothing to draw on, for example while an app hides a view by
+    // making it 0 points high.
+    if int_width == 0 || int_height == 0 {
+        if let Some(old_context) = cg_context {
+            CGContextRelease(env, old_context);
+            env.objc.borrow_mut::<CALayerHostObject>(this).cg_context = None;
+        }
+        return;
+    }
+
     let need_new_context = cg_context.is_none_or(|existing|
             CGBitmapContextGetWidth(env, existing) != int_width ||
             CGBitmapContextGetHeight(env, existing) != int_height

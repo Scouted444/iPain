@@ -25,6 +25,20 @@ use crate::objc::{
 };
 use crate::Environment;
 
+/// Classes with private subclasses that nobody should know about
+const CLASS_CLUSTERS: &[&str] = &[
+    "NSArray",
+    "NSMutableArray",
+    "NSDictionary",
+    "NSMutableDictionary",
+    "NSSet",
+    "NSMutableSet",
+    "NSData",
+    "NSMutableData",
+    "NSNumber",
+    "NSDate",
+];
+
 struct NSKeyedArchiverHostObject {
     plist: Dictionary,
     encoded_data: id, // NSData *
@@ -269,6 +283,7 @@ pub fn encode_object(env: &mut Environment, archiver: id, object: id) -> Uid {
             // If the class selector returns itself, we're encoding a Class
             let mut classname = None;
             let mut classes = Vec::new();
+            let mut in_cluster = false;
             let mut current_class = class;
             while current_class != nil {
                 let class_name = env.objc.get_class_name(current_class);
@@ -281,6 +296,14 @@ pub fn encode_object(env: &mut Environment, archiver: id, object: id) -> Uid {
                 // encoded as instance of ClassN. And classes Class1 to
                 // ClassN would be encoded as well.
                 if !class_name.starts_with("_touchHLE") {
+                    // Whatever kind of array something is, it gets archived as
+                    // an ordinary one (see `classForCoder`). This matters for
+                    // those of Swift, which nobody else can create.
+                    if CLASS_CLUSTERS.contains(&class_name) && !in_cluster {
+                        in_cluster = true;
+                        classname = None;
+                        classes.clear();
+                    }
                     if classname.is_none() {
                         classname = Some(Value::String(class_name.into()));
                     }
@@ -310,10 +333,13 @@ pub fn encode_object(env: &mut Environment, archiver: id, object: id) -> Uid {
             let class: id = msg![env; object class];
             // TODO: it seems that NSString class itself is _not_ encoded??
             let str_class = env.objc.get_known_class("NSString", &mut env.mem);
-            if !env.objc.class_is_subclass_of(class, str_class) {
+            if env.objc.class_is_subclass_of(class, str_class) {
+                let string = to_rust_string(env, object).to_string();
+                set_value_to_encode_for_current_key(env, archiver, Value::String(string));
+            } else {
                 encode_object_for_key(env, archiver, class, "$class".into());
+                () = msg![env; object encodeWithCoder:archiver];
             }
-            () = msg![env; object encodeWithCoder:archiver];
             env.objc
                 .borrow_mut::<NSKeyedArchiverHostObject>(archiver)
                 .current_key = previous_key;

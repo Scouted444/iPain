@@ -34,7 +34,7 @@ pub mod runtime;
 mod selectors;
 mod synchronization;
 
-pub use arc::begin_dealloc;
+pub use arc::{begin_dealloc, construct_cxx_members};
 pub use classes::{objc_classes, objc_getClass, Class, ClassExports, ClassTemplate};
 pub use messages::{
     autorelease, msg, msg_class, msg_send, msg_send_no_initialize, msg_send_no_type_checking,

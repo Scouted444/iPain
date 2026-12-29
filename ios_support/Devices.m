@@ -161,6 +161,8 @@ static NSNumber *address(id k) { return [NSNumber numberWithUnsignedLong:(unsign
 + (instancetype)defaultSessionConfiguration { return [self new]; } + (instancetype)ephemeralSessionConfiguration { return [self new]; } + (instancetype)backgroundSessionConfigurationWithIdentifier:(NSString *)i { return [self new]; } - (id)copyWithZone:(void *)z { return self; }
 @end
 @implementation NSURLSessionTask { @public NSURLSession *_session; void (^_done)(id, NSURLResponse *, NSError *); }
+// A task is its own copy, so that it can be the key of a dictionary.
+- (id)copyWithZone:(void *)z { return self; }
 - (void)resume {
 	if (self.state) return; self.state = 1;
 	LATER(^{

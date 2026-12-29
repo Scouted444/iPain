@@ -330,7 +330,9 @@ fn serialize_plist(env: &mut Environment, plist: id) -> Value {
             NSNumberHostObject::UnsignedLongLong(ull) => Value::from(*ull),
             _ => Value::from(num.as_long_long()),
         }
-    } else if class == env.objc.get_known_class("NSData", &mut env.mem) {
+    } else if class == env.objc.get_known_class("NSData", &mut env.mem)
+        || class == env.objc.get_known_class("NSMutableData", &mut env.mem)
+    {
         let data = env.objc.borrow::<NSDataHostObject>(plist);
         let buffer_slice = env.mem.bytes_at(data.bytes.cast(), data.length);
         Value::Data(buffer_slice.to_vec())

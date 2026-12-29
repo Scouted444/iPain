@@ -8,7 +8,7 @@
 use super::{ns_string, NSTimeInterval, NSUInteger};
 use crate::frameworks::foundation::ns_string::to_rust_string;
 use crate::objc::{
-    autorelease, id, nil, objc_classes, release, ClassExports, HostObject, NSZonePtr,
+    autorelease, id, nil, objc_classes, release, Class, ClassExports, HostObject, NSZonePtr,
 };
 use crate::{msg, msg_class, Environment};
 
@@ -83,8 +83,9 @@ pub const CLASSES: ClassExports = objc_classes! {
         timeout_interval,
     );
 
-    // Preserving old behaviour
-    if !env.options.network_access {
+    // Preserving old behaviour. Newer apps rely on always getting a request, and
+    // it's what they do with it that fails.
+    if !env.options.network_access && !crate::abi64::is_64bit() {
         log_dbg!(
             "Network access is disabled, [(NSURLRequest *){:?} initWithURL:{} cachePolicy:{} timeoutInterval:{}] -> nil",
             this,
@@ -115,8 +116,9 @@ pub const CLASSES: ClassExports = objc_classes! {
         to_rust_string(env, url_desc)
     );
 
-    // Preserving old behaviour
-    if !env.options.network_access {
+    // Preserving old behaviour. Newer apps rely on always getting a request, and
+    // it's what they do with it that fails.
+    if !env.options.network_access && !crate::abi64::is_64bit() {
         log_dbg!(
             "Network access is disabled, [(NSURLRequest *){:?} initWithURL:{}] -> nil",
             this,
@@ -157,6 +159,19 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (id)HTTPBody {
     env.objc.borrow::<NSURLRequestHostObject>(this).http_body
+}
+
+// NSCopying implementation. Unlike with most other classes, copies of mutable
+// requests are mutable too, and Swift relies on that.
+- (id)copyWithZone:(NSZonePtr)_zone {
+    let class: Class = msg![env; this class];
+    copy_request(env, this, class)
+}
+
+// NSMutableCopying implementation
+- (id)mutableCopyWithZone:(NSZonePtr)_zone {
+    let class = env.objc.get_known_class("NSMutableURLRequest", &mut env.mem);
+    copy_request(env, this, class)
 }
 
 - (())dealloc {
@@ -252,6 +267,34 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 
 };
+
+fn copy_request(env: &mut Environment, request: id, class: Class) -> id {
+    let &NSURLRequestHostObject {
+        url,
+        cache_policy,
+        timeout_interval,
+        http_method,
+        http_body,
+        http_header_fields,
+    } = env.objc.borrow(request);
+    let new: id = msg![env; class alloc];
+    let url: id = msg![env; url copy];
+    let http_method: id = msg![env; http_method copy];
+    let http_body: id = msg![env; http_body copy];
+    let new_fields = env
+        .objc
+        .borrow::<NSURLRequestHostObject>(new)
+        .http_header_fields;
+    () = msg![env; new_fields addEntriesFromDictionary:http_header_fields];
+    // What was there before is a string that never goes away.
+    let host_obj = env.objc.borrow_mut::<NSURLRequestHostObject>(new);
+    host_obj.url = url;
+    host_obj.cache_policy = cache_policy;
+    host_obj.timeout_interval = timeout_interval;
+    host_obj.http_method = http_method;
+    host_obj.http_body = http_body;
+    new
+}
 
 /// Names of header fields don't depend on upper and lower case. Get the name
 /// that is in use already, if there's one.

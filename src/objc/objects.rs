@@ -191,13 +191,17 @@ impl super::ObjC {
         mem: &mut Mem,
     ) -> id {
         let &ClassHostObject { instance_size, .. } = self.borrow(isa);
-        self.alloc_object_inner(
+        let object = self.alloc_object_inner(
             isa,
             instance_size,
             host_object,
             mem,
             Some(NonZeroU32::new(1).unwrap()),
-        )
+        );
+        if crate::abi64::is_64bit() {
+            self.note_new_object(object, isa);
+        }
+        object
     }
 
     /// Allocate a static-lifetime (guest) object (for example, a class) and

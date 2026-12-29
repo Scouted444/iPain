@@ -61,7 +61,7 @@ static const struct mach_header *imageFor(const void *address, uint32_t *index) 
 	const struct mach_header *h; for (uint32_t i = 0; (h = _ipain_image(i, 0, 0)); i++) if (address >= (void *)h && (uint64_t)address < (uint64_t)h + imageSize(h)) { if (index) *index = i; return h; }
 	return 0;
 }
-static const char *imageName(uint32_t i) { static char *names[128]; if (i >= 128) return 0; if (!names[i]) { char n[1024]; if (!_ipain_image(i, n, sizeof n)) return 0; names[i] = strdup(n); } return names[i]; }
+static const char *imageName(uint32_t i) { static char *names[1024]; if (i >= 1024) return 0; if (!names[i]) { char n[1024]; if (!_ipain_image(i, n, sizeof n)) return 0; names[i] = strdup(n); } return names[i]; }
 EXPORT uint32_t _dyld_image_count(void) { uint32_t i = 0; while (_ipain_image(i, 0, 0)) i++; return i; }
 EXPORT const struct mach_header *_dyld_get_image_header(uint32_t i) { return _ipain_image(i, 0, 0); }
 EXPORT const char *_dyld_get_image_name(uint32_t i) { return imageName(i); }
@@ -83,6 +83,31 @@ EXPORT int _dyld_find_unwind_sections(void *address, struct unwind *u) {
 }
 EXPORT int dladdr(const void *a, struct { const char *file; const void *base; const char *symbol; const void *address; } *info) { uint32_t i; const struct mach_header *h = imageFor(a, &i); if (!h) return 0; info->file = imageName(i); info->base = h; info->symbol = 0; info->address = 0; return 1; }
 EXPORT char *dlerror(void) { return "not found"; }
+// Classes that aren't in any library are those of the emulator.
+EXPORT const char *class_getImageName(const void *class) { uint32_t i; if (!class) return 0; return imageFor(class, &i) ? imageName(i) : "/System/Library/Frameworks/Foundation.framework/Foundation"; }
+// What debuggers, crash reporters and CydiaSubstrate read. The start is the same
+// in every version of iOS, and version 15 is what iOS 12 and later have at least.
+struct imageInfo { const struct mach_header *header; const char *path; uintptr_t modified; };
+struct allImageInfos {
+	uint32_t version, count; const struct imageInfo *images; void (*notification)(int mode, uint32_t count, const struct imageInfo *images);
+	uint8_t detached, initialized; const struct mach_header *dyld; void *jit; const char *dyldVersion, *error; uintptr_t terminationFlags; void *symbolication; uintptr_t systemOrder, uuidCount; const void *uuids; struct allImageInfos *self;
+	uintptr_t initialCount, errorKind; const char *errorClient, *errorTarget, *errorSymbol; uintptr_t cacheSlide; uint8_t cacheUUID[16]; uintptr_t cacheBase; uint64_t changed; const char *dyldPath; uint32_t ports[8]; uintptr_t reserved[16];
+};
+static void imagesChanged(int mode, uint32_t count, const struct imageInfo *images) {}
+// There's no dyld, because the emulator does its work. But CydiaSubstrate finds
+// out from its header what kind of processor this is, so there has to be one.
+static const struct { struct mach_header header; struct segment text; } dyldImage = {{0xfeedfacf, 0x100000c, 0, 7, 1, sizeof(struct segment), 0, 0}, {0x19, sizeof(struct segment), "__TEXT", 0, 0x4000, 0, 0x4000, 5, 5, 0, 0}};
+EXPORT const struct allImageInfos *_dyld_get_all_image_infos(void) {
+	static struct allImageInfos all = {15, 0, 0, imagesChanged, 0, 1, &dyldImage.header, .dyldVersion = "1.0", .self = &all, .dyldPath = "/usr/lib/dyld"}; static _Atomic uint32_t lock;
+	uint32_t zero = 0; while (!atomic_compare_exchange_strong(&lock, &zero, 1)) { zero = 0; sched_yield(); }
+	uint32_t n = _dyld_image_count();
+	if (n != all.count) {
+		struct imageInfo *images = calloc(n, sizeof *images); for (uint32_t i = 0; i < n; i++) { images[i].header = _ipain_image(i, 0, 0); images[i].path = imageName(i); }
+		// Somebody could still be reading the old list, so it stays.
+		all.images = images; all.count = n; if (!all.initialCount) all.initialCount = n; all.changed = mach_absolute_time();
+	}
+	atomic_store(&lock, 0); return &all;
+}
 
 // === Thread-local variables ===
 // Each thread has a table of blocks, one for each library that uses this. The
@@ -143,7 +168,7 @@ EXPORT int raise(int s) { char m[40]; snprintf(m, sizeof m, "signal %d", s); if 
 EXPORT int backtrace(void **out, int size) { void **frame = __builtin_frame_address(0); int n = 0; while (frame && n < size && frame[1]) { out[n++] = frame[1]; if ((void **)frame[0] <= frame) break; frame = frame[0]; } return n; }
 EXPORT char **backtrace_symbols(void *const *p, int n) { char **r = malloc(n * 32 + 8); char *s = (char *)(r + n); for (int i = 0; i < n; i++, s += 24) { r[i] = s; snprintf(s, 24, "%p", p[i]); } return r; }
 EXPORT int os_system_version_get_current_version(struct { uint32_t a, b, c; } *v) { v->a = 15; v->b = 0; v->c = 0; return 0; }
-QUIET(getuid, 501) QUIET(geteuid, 501) QUIET(getegid, 501) QUIET(getsid, 1, int p) QUIET(issetugid, 0) QUIET(setuid, 0, int u) QUIET(setgid, 0, int g) QUIET(seteuid, 0, int u) QUIET(setgroups, 0, int n, void *g) QUIET(getpriority, 0, int a, int b) QUIET(setpriority, 0, int a, int b, int c)
+QUIET(getuid, 501) QUIET(geteuid, 501) QUIET(getegid, 501) QUIET(getsid, 1, int p) EXPORT int getpgrp(void) { return getpid(); } QUIET(issetugid, 0) QUIET(setuid, 0, int u) QUIET(setgid, 0, int g) QUIET(seteuid, 0, int u) QUIET(setgroups, 0, int n, void *g) QUIET(getpriority, 0, int a, int b) QUIET(setpriority, 0, int a, int b, int c)
 FAILS(fork) FAILS(execve, const char *p, void *a, void *e) FAILS(waitid, int a, int b, void *c, int d)
 EXPORT int getrlimit(int r, uint64_t *l) { l[0] = r == 8 ? 256 : r == 3 ? 1 << 20 : ~0ull >> 1; l[1] = l[0]; return 0; } QUIET(setrlimit, 0, int r, void *l)
 EXPORT int getrusage(int w, struct { timeval u, s; long rest[14]; } *r) { memset(r, 0, sizeof *r); uint64_t t = mach_absolute_time(); r->u.tv_sec = t / 1000000000; r->u.tv_usec = t % 1000000000 / 1000; return 0; }
@@ -179,6 +204,16 @@ EXPORT int mkstemp(char *t) { return makeTemporary(t, 0, 0); } EXPORT int mkstem
 EXPORT void *copyfile_state_alloc(void) { return calloc(1, 16); } EXPORT int copyfile_state_free(void *s) { free(s); return 0; }
 EXPORT int fcopyfile(int a, int b, void *s, uint32_t f) { char *t = malloc(65536); long n; while ((n = read(a, t, 65536)) > 0) if (write(b, t, n) != n) { n = -1; break; } free(t); return n < 0 ? -1 : 0; }
 EXPORT long getline(char **line, size_t *size, FILE *f) { size_t n = 0; int c; while ((c = fgetc(f)) >= 0) { if (n + 2 > *size) *line = realloc(*line, *size = *size * 2 + 128); (*line)[n++] = c; if (c == '\n') break; } if (!n) return -1; (*line)[n] = 0; return n; }
+
+// === Signals ===
+// Only raise() could send one, so handlers never get called. But apps want to
+// find the ones they set, for example to call an older one from a newer one.
+struct action { void *handler; uint32_t mask; int flags; }; static struct action actions[32];
+EXPORT int sigaction(int n, const struct action *new, struct action *old) { if (n < 1 || n > 31 || (new && (n == 9 || n == 17))) return fail(EINVAL); struct action before = actions[n]; if (new) actions[n] = *new; if (old) *old = before; return 0; }
+EXPORT void *signal(int n, void *handler) { struct action a = {handler, 0, 2}, old; return sigaction(n, &a, &old) ? (void *)-1 : old.handler; }
+EXPORT int sigemptyset(uint32_t *s) { *s = 0; return 0; } EXPORT int sigfillset(uint32_t *s) { *s = ~0u; return 0; }
+#define SIGNAL_SET(name, result, ...) EXPORT int name(__VA_ARGS__, int n) { if (n < 1 || n > 32) return fail(EINVAL); uint32_t bit = 1u << (n - 1); result; }
+SIGNAL_SET(sigaddset, *s |= bit; return 0, uint32_t *s) SIGNAL_SET(sigdelset, *s &= ~bit; return 0, uint32_t *s) SIGNAL_SET(sigismember, return (*s & bit) != 0, const uint32_t *s)
 
 // === Users and network ===
 struct passwd { char *name, *password; unsigned uid, gid; long change; char *class, *gecos, *dir, *shell; long expire; }; static struct passwd mobile = {"mobile", "*", 501, 501, 0, "", "Mobile User", "/var/mobile", "/bin/sh", 0};
@@ -254,7 +289,31 @@ struct fenv { uint64_t fpsr, fpcr; }; EXPORT const struct fenv _FE_DFL_ENV = {0,
 EXPORT int fegetenv(struct fenv *e) { __asm__("mrs %0, fpsr\n mrs %1, fpcr" : "=r"(e->fpsr), "=r"(e->fpcr)); return 0; } EXPORT int fesetenv(const struct fenv *e) { __asm__("msr fpsr, %0\n msr fpcr, %1" :: "r"(e->fpsr), "r"(e->fpcr)); return 0; } QUIET(fesetround, 0, int r) QUIET(fegetround, 0) QUIET(feclearexcept, 0, int e) QUIET(fetestexcept, 0, int e)
 EXPORT void OSSpinLockLock(_Atomic uint32_t *l) { os_unfair_lock_lock(l); } EXPORT void OSSpinLockUnlock(_Atomic uint32_t *l) { atomic_store(l, 0); } EXPORT int OSSpinLockTry(_Atomic uint32_t *l) { return os_unfair_lock_trylock(l); }
 EXPORT int64_t OSAtomicAdd64Barrier(int64_t a, _Atomic int64_t *p) { return atomic_fetch_add(p, a) + a; } EXPORT int64_t OSAtomicAdd64(int64_t a, _Atomic int64_t *p) { return atomic_fetch_add(p, a) + a; }
-EXPORT const void *NXGetLocalArchInfo(void) { static const struct { const char *name; int type, subtype, order; const char *description; } arch = {"arm64", 0x100000c, 0, 1, "ARM64"}; return &arch; }
+
+// === Kinds of processors ===
+struct archInfo { const char *name; int type, subtype, order; const char *description; };
+static const struct archInfo archs[] = {{"arm64", 0x100000c, 0, 1, "ARM64"}, {"arm64v8", 0x100000c, 1, 1, "ARM64 v8"}, {"arm64e", 0x100000c, 2, 1, "ARM64E"}, {"armv7", 12, 9, 1, "arm v7"}, {"armv7s", 12, 11, 1, "arm v7s"}, {"armv6", 12, 6, 1, "arm v6"}, {"x86_64", 0x1000007, 3, 1, "Intel x86-64"}, {"i386", 7, 3, 1, "Intel 80x86"}, {0}};
+EXPORT const struct archInfo *NXGetAllArchInfos(void) { return archs; } EXPORT const struct archInfo *NXGetLocalArchInfo(void) { return archs; } EXPORT void NXFreeArchInfo(const struct archInfo *a) {}
+EXPORT const struct archInfo *NXGetArchInfoFromName(const char *n) { for (const struct archInfo *a = archs; a->name; a++) if (!strcmp(a->name, n)) return a; return 0; }
+// The highest byte of a subtype is for flags. -1 means any.
+EXPORT const struct archInfo *NXGetArchInfoFromCpuType(int type, int subtype) { for (const struct archInfo *a = archs; a->name; a++) if (a->type == type && (subtype == -1 || a->subtype == (subtype & 0xffffff))) return a; return 0; }
+struct fatArch { int type, subtype; uint32_t offset, size, align; }; struct fatArch64 { int type, subtype; uint64_t offset, size; uint32_t align, reserved; };
+/// How well code for one processor (`b`) runs on another: 0 if it doesn't
+static int archFits(int type, int a, int typeB, int b) {
+	a &= 0xffffff; b &= 0xffffff; if (type != typeB) return 0; if (a == b) return 100;
+	// arm64e can run the others, but not the other way around.
+	if (type == 0x100000c) return b == 1 ? 2 : b == 0 ? 1 : 0;
+	if (type == 12) { static const uint8_t order[] = {0, 5, 8, 7, 6, 9, 11}; int x = -1, y = -1; for (int i = 0; i < 7; i++) { if (order[i] == a) x = i; if (order[i] == b) y = i; } return y >= 0 && y < x ? y + 1 : 0; }
+	return b == 3 || b == 0;
+}
+#define BEST(name, T) EXPORT T *name(int type, int subtype, T *archs, uint32_t n) { T *best = 0; int score = 0; for (uint32_t i = 0; i < n; i++) { int s = archFits(type, subtype, archs[i].type, archs[i].subtype); if (s > score) { score = s; best = &archs[i]; } } return best; }
+BEST(NXFindBestFatArch, struct fatArch) BEST(NXFindBestFatArch_64, struct fatArch64)
+// Before the functions above can be used, the app has to swap what it read.
+static void swap32(void *p, unsigned long n) { for (uint32_t *w = p; n--; w++) *w = __builtin_bswap32(*w); }
+EXPORT void swap_fat_header(void *h, int order) { swap32(h, 2); } EXPORT void swap_fat_arch(struct fatArch *a, uint32_t n, int order) { swap32(a, n * 5ul); }
+EXPORT void swap_fat_arch_64(struct fatArch64 *a, uint32_t n, int order) { for (; n--; a++) { swap32(a, 2); a->offset = __builtin_bswap64(a->offset); a->size = __builtin_bswap64(a->size); swap32(&a->align, 2); } }
+EXPORT void swap_mach_header(void *h, int order) { swap32(h, 7); } EXPORT void swap_mach_header_64(void *h, int order) { swap32(h, 8); } EXPORT void swap_load_command(void *c, int order) { swap32(c, 2); } EXPORT int NXHostByteOrder(void) { return 1; }
+
 FAILS(dup2, int a, int b) FAILS(tcgetattr, int f, void *t) FAILS(tcsetattr, int f, int a, void *t) QUIET(tcflush, 0, int f, int a) QUIET(utimes, 0, const char *p, void *t) QUIET(setxattr, 0, const char *p, const char *n, void *v, size_t s, uint32_t o, int f) QUIET(removexattr, 0, const char *p, const char *n, int f) QUIET(__darwin_check_fd_set_overflow, 1, int n, const void *s, int u)
 EXPORT int poll(struct { int fd; short events, revents; } *f, unsigned n, int timeout) { int ready = 0; for (unsigned i = 0; i < n; i++) { f[i].revents = f[i].fd < 0 ? 0 : f[i].events & 5; ready += f[i].revents != 0; } if (!ready && timeout) usleep(timeout < 0 || timeout > 10 ? 10000 : timeout * 1000); return ready; }
 EXPORT int pthread_cond_timedwait_relative_np(void *c, void *m, const timespec *t) { extern int pthread_cond_timedwait(void *, void *, const timespec *); timeval v; gettimeofday(&v, 0); timespec e = {v.tv_sec + t->tv_sec, v.tv_usec * 1000l + t->tv_nsec}; if (e.tv_nsec >= 1000000000) { e.tv_sec++; e.tv_nsec -= 1000000000; } return pthread_cond_timedwait(c, m, &e); }
