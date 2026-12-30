@@ -6,7 +6,7 @@ members = ["android/native"]
 default-members = ["."]
 
 [workspace.package]
-version = "2.8.0"
+version = "2.8.1"
 edition = "2021"
 license = "MPL-2.0"
 authors = ["touchHLE project contributors"]
@@ -43,6 +43,8 @@ hound = "3.5.0"
 mach_object = "0.1.17"
 plist = "1.8.0"
 zip = { version = "0.6.4", default-features = false, features = ["deflate"] }
+# Only for choosing what the zip crate uses: this is a lot faster.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rusttype = "0.9.3"
 # Needed so we can access underlying OwnedFace from rusttype
 # (bump version if rusttype is updated!)

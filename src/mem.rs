@@ -585,6 +585,29 @@ impl Mem {
         self.alloc_in_heap(None, size)
     }
 
+    /// For [crate::fast_calls]: like [Self::alloc], [None] unless it's easy.
+    #[inline(always)]
+    pub fn fast_alloc(&mut self, size: GuestUSize) -> Option<VAddr> {
+        // Otherwise it would have to be cleared here.
+        if !self.zero_memory_on_free {
+            return None;
+        }
+        self.heap_allocator.as_mut()?.fast_alloc(size)
+    }
+    /// For [crate::fast_calls]: like [Self::free], [None] unless it's easy.
+    #[inline(always)]
+    pub fn fast_free(&mut self, address: VAddr) -> Option<()> {
+        let size = self.heap_allocator.as_mut()?.fast_free(address)?;
+        self.bytes_at_mut(Ptr::from_bits(address), size).fill(0);
+        Some(())
+    }
+    /// For [crate::fast_calls]: like [Self::malloc_size], [None] unless it's
+    /// easy.
+    #[inline(always)]
+    pub fn fast_malloc_size(&self, address: VAddr) -> Option<GuestUSize> {
+        self.heap_allocator.as_ref()?.fast_size(address)
+    }
+
     /// Allocate `size` bytes in `heap`.
     pub fn alloc_in_heap(
         &mut self,

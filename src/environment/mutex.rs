@@ -5,10 +5,10 @@
  */
 //! Internal mutex interface.
 
-use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use super::{Environment, ThreadId};
+use crate::fast_calls::AddressMap;
 use crate::libc::errno::{EBUSY, EDEADLK, EPERM};
 
 /// Stores and manages mutexes. Note that all the methods for locking and
@@ -20,7 +20,7 @@ pub struct MutexState {
     // many mutexes over the lifetime of an application, but it would perform
     // better. Maybe it could also be a fixed size allocator? (although that
     // seems a little overkill)
-    mutexes: HashMap<MutexId, Mutex>,
+    mutexes: AddressMap<MutexId, Mutex>,
     // Hopefully there will never be more than 2^64 mutexes in an application's
     // lifetime :P
     mutex_count: u64,
@@ -95,6 +95,45 @@ impl MutexState {
         // ids if they are at the top of the stack.
         self.mutexes.remove(&mutex_id);
         Ok(())
+    }
+
+    /// For [crate::fast_calls]: lock a mutex. Returns [false] without doing
+    /// anything if it isn't that easy.
+    #[inline(always)]
+    pub fn fast_lock(&mut self, mutex_id: MutexId, thread: ThreadId) -> bool {
+        let Some(mutex) = self.mutexes.get_mut(&mutex_id) else {
+            return false;
+        };
+        let count = match mutex.locked {
+            None => 1,
+            Some((owner, count))
+                if owner == thread && mutex.type_ == MutexType::PTHREAD_MUTEX_RECURSIVE =>
+            {
+                count.get().wrapping_add(1)
+            }
+            Some(_) => return false,
+        };
+        let Some(count) = NonZeroU32::new(count) else {
+            return false;
+        };
+        mutex.locked = Some((thread, count));
+        true
+    }
+    /// For [crate::fast_calls]: unlock a mutex. Returns [false] without doing
+    /// anything if it isn't that easy.
+    #[inline(always)]
+    pub fn fast_unlock(&mut self, mutex_id: MutexId, thread: ThreadId) -> bool {
+        let Some(mutex) = self.mutexes.get_mut(&mutex_id) else {
+            return false;
+        };
+        let Some((owner, count)) = mutex.locked else {
+            return false;
+        };
+        if owner != thread {
+            return false;
+        }
+        mutex.locked = NonZeroU32::new(count.get() - 1).map(|count| (thread, count));
+        true
     }
 
     pub fn mutex_is_locked(&self, mutex_id: MutexId) -> bool {

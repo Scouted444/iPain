@@ -19,7 +19,11 @@
 //! the normal host function gets called. They must never panic, because there's
 //! generated code between them and the code that could handle it.
 
+use crate::environment::mutex::MutexState;
 use crate::environment::ThreadId;
+use crate::libc::pthread::mutex::MAGIC_MUTEX;
+use crate::mem::{Mem, Ptr};
+use crate::native_code::{Memory, NativeCode};
 use crate::objc::ObjC;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -36,25 +40,37 @@ pub struct Context {
     null_size: u32,
     thread: u32,
     objc: *mut ObjC,
+    native_code: *const NativeCode,
+    mem: *mut Mem,
+    mutexes: *mut MutexState,
+    /// The result of `pthread_self`, or 0 if it isn't known yet
+    thread_object: u32,
 }
 
 impl Context {
     pub fn new(
         kinds: &[u8],
         code_end: u32,
-        memory: *mut u8,
-        null_size: u32,
+        mem: &mut Mem,
         thread: ThreadId,
+        thread_object: u32,
         objc: &mut ObjC,
+        native_code: &NativeCode,
+        mutexes: &mut MutexState,
     ) -> Context {
         Context {
             kinds: kinds.as_ptr(),
             kind_count: kinds.len() as u32,
             code_end,
-            memory,
-            null_size,
+            // SAFETY: The CPU emulation accesses it anyway.
+            memory: unsafe { mem.direct_memory_access_ptr() }.cast(),
+            null_size: mem.null_segment_size(),
             thread: thread as u32,
             objc,
+            native_code,
+            mem,
+            mutexes,
+            thread_object,
         }
     }
 }
@@ -106,6 +122,14 @@ kinds! {
     Memcmp = "_memcmp",
     Strlen = "_strlen",
     Strcmp = "_strcmp",
+    Strchr = "_strchr",
+    MutexLock = "_pthread_mutex_lock",
+    MutexUnlock = "_pthread_mutex_unlock",
+    ThreadSelf = "_pthread_self",
+    Malloc = "_malloc",
+    MallocSize = "_malloc_size",
+    AlignedMalloc = "_posix_memalign",
+    Free = "_free",
     AtomicAdd = "_OSAtomicAdd32",
     AtomicAddBarrier = "_OSAtomicAdd32Barrier",
     AtomicSwap = "_OSAtomicCompareAndSwap32",
@@ -257,6 +281,19 @@ impl Context {
     fn objc(&self) -> &mut ObjC {
         // SAFETY: Nothing else uses it while the CPU emulation runs.
         unsafe { &mut *self.objc }
+    }
+
+    #[allow(clippy::mut_from_ref)]
+    #[inline(always)]
+    fn mem(&self) -> &mut Mem {
+        // SAFETY: Nothing else uses it while the CPU emulation runs.
+        unsafe { &mut *self.mem }
+    }
+    #[allow(clippy::mut_from_ref)]
+    #[inline(always)]
+    fn mutexes(&self) -> &mut MutexState {
+        // SAFETY: Nothing else uses it while the CPU emulation runs.
+        unsafe { &mut *self.mutexes }
     }
 
     #[inline(always)]
@@ -426,6 +463,71 @@ impl Context {
                 registers.x[0] = u64::from(a.cmp(b) as i32 as u32);
                 return Some(X0);
             }
+            Kind::Strchr => {
+                let bytes = self.bytes_from(a)?;
+                let index = bytes.iter().position(|&c| c == b as u8 || c == 0)?;
+                registers.x[0] = if bytes[index] == b as u8 {
+                    a + index as u64
+                } else {
+                    0
+                };
+                return Some(X0);
+            }
+            Kind::MutexLock | Kind::MutexUnlock => {
+                if self.read::<u32>(a)? != MAGIC_MUTEX {
+                    return None;
+                }
+                let id = self.read::<u64>(a + 4)?;
+                let (mutexes, thread) = (self.mutexes(), self.thread as ThreadId);
+                let is_done = if kind == Kind::MutexLock {
+                    mutexes.fast_lock(id, thread)
+                } else {
+                    mutexes.fast_unlock(id, thread)
+                };
+                registers.x[0] = 0;
+                return is_done.then_some(X0);
+            }
+            Kind::ThreadSelf => {
+                if self.thread_object == 0 {
+                    return None;
+                }
+                registers.x[0] = 1 << 32 | u64::from(self.thread_object);
+                return Some(X0);
+            }
+            Kind::Malloc => {
+                let size = u32::try_from(a).ok()?;
+                registers.x[0] = 1 << 32 | u64::from(self.mem().fast_alloc(size)?);
+                return Some(X0);
+            }
+            Kind::AlignedMalloc => {
+                self.pointer(a, 8)?;
+                if b > 16 {
+                    return None;
+                }
+                let address = self.mem().fast_alloc(u32::try_from(c).ok()?)?;
+                self.write(a, 1 << 32 | u64::from(address));
+                registers.x[0] = 0;
+                return Some(X0);
+            }
+            Kind::MallocSize => {
+                registers.x[0] = self.mem().fast_malloc_size(a as u32)?.into();
+                return Some(X0);
+            }
+            Kind::Free => {
+                if a as u32 == 0 {
+                    return Some(DONE);
+                }
+                // Apps shouldn't do this with objects, but some do.
+                if self
+                    .objc()
+                    .get_host_object(Ptr::from_bits(a as u32))
+                    .is_some()
+                {
+                    return None;
+                }
+                self.mem().fast_free(a as u32)?;
+                return Some(DONE);
+            }
             Kind::AtomicAdd | Kind::AtomicAddBarrier => {
                 let new = self.read::<u32>(b)?.wrapping_add(a as u32);
                 self.write(b, new)?;
@@ -505,6 +607,14 @@ extern "C" fn touchHLE_fast_call(context: &Context, kind: u8, registers: &mut Re
     context.call(kind, registers).unwrap_or(SLOW)
 }
 
+/// Called by the CPU emulation for the functions in [crate::native_code].
+#[no_mangle]
+extern "C" fn touchHLE_native_call(context: &Context, svc: u32, x: &mut [u64; 8]) -> u64 {
+    // SAFETY: Nothing changes it while the CPU emulation runs.
+    let native_code = unsafe { &*context.native_code };
+    native_code.call(&Memory::new(context.memory, context.null_size), svc, x)
+}
+
 /// A fast hash for the addresses of objects. They are never controlled by
 /// somebody who would want to slow the emulator down.
 #[derive(Default, Clone, Copy)]
@@ -519,8 +629,11 @@ impl std::hash::Hasher for AddressHasher {
         }
     }
     fn write_u32(&mut self, value: u32) {
+        self.write_u64(value.into());
+    }
+    fn write_u64(&mut self, value: u64) {
         // The upper bits are the best ones, but the lower ones are used too.
-        let hash = (self.0.rotate_left(5) ^ u64::from(value)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let hash = (self.0.rotate_left(5) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         self.0 = hash ^ (hash >> 32);
     }
 }

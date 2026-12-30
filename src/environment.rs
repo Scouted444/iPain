@@ -8,7 +8,7 @@
 //! Unlike its siblings, this module should be considered private and only used
 //! via the re-exports one level up.
 
-mod mutex;
+pub mod mutex;
 mod nullable_box;
 
 use crate::abi::{CallFromHost, GuestFunction};
@@ -110,6 +110,7 @@ pub struct Environment {
     pub bins: Vec<mach_o::MachO>,
     /// Where the last one of [Self::bins] ends
     code_end: u32,
+    native_code: crate::native_code::NativeCode,
     pub objc: NullableBox<objc::ObjC>,
     pub dyld: NullableBox<dyld::Dyld>,
     pub cpu: NullableBox<cpu::Cpu>,
@@ -816,6 +817,13 @@ impl Environment {
             framework_state: Default::default(),
         };
 
+        let mut native_code = Default::default();
+        for bin in &bins {
+            if let Some(info) = &bin.info64 {
+                crate::native_code::install(&mut native_code, &mut mem, &info.function_starts);
+            }
+        }
+
         let mut env = Environment {
             startup_time,
             app_args,
@@ -825,6 +833,7 @@ impl Environment {
             openal_manager: NullableBox::new(OpenALManager::new()?),
             mem: NullableBox::new(mem),
             code_end: bins.iter().map(|bin| bin.last_segment_end).max().unwrap_or(0),
+            native_code,
             bins,
             objc: NullableBox::new(objc),
             dyld: NullableBox::new(dyld),
@@ -1060,6 +1069,7 @@ impl Environment {
             mem: NullableBox::null(),
             bins: Vec::new(),
             code_end: 0,
+            native_code: Default::default(),
             objc: NullableBox::null(),
             dyld: NullableBox::null(),
             cpu: NullableBox::null(),
@@ -1984,11 +1994,15 @@ impl Environment {
                     crate::fast_calls::Context::new(
                         self.dyld.fast_call_kinds(),
                         self.code_end,
-                        // SAFETY: The CPU emulation accesses it anyway.
-                        unsafe { self.mem.direct_memory_access_ptr() }.cast(),
-                        self.mem.null_segment_size(),
+                        &mut self.mem,
                         self.current_thread,
+                        self.libc_state
+                            .pthread
+                            .thread
+                            .object_of(self.current_thread),
                         &mut self.objc,
+                        &self.native_code,
+                        &mut self.mutex_state,
                     )
                 });
                 let state = self.cpu.run_or_step(

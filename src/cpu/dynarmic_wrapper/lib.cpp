@@ -56,6 +56,11 @@ enum FastCallResult : std::uint32_t {
 std::uint32_t touchHLE_fast_call(const FastCallContext *context,
                                  std::uint8_t kind,
                                  FastCallRegisters *registers);
+// See src/native_code.rs. Returns 0, or the address where to continue. An odd
+// one means that there's no such function.
+std::uint64_t touchHLE_native_call(const FastCallContext *context,
+                                   std::uint32_t svc, std::uint64_t *x);
+constexpr std::uint32_t FIRST_NATIVE_SVC = 0xf000;
 
 struct touchHLE_Mem;
 std::uint8_t touchHLE_cpu_read_u8(touchHLE_Mem *mem, VAddr addr, bool *error);
@@ -535,8 +540,26 @@ private:
     }
     return true;
   }
+  // For functions of the app that have been replaced
+  bool native_call(std::uint32_t svc) {
+    if (!fast_calls)
+      return false;
+    std::uint64_t x[8];
+    for (int i = 0; i < 8; i++)
+      x[i] = cpu->GetRegister(i);
+    std::uint64_t original = touchHLE_native_call(fast_calls, svc, x);
+    if (original & 1)
+      return false;
+    if (original) {
+      cpu->SetPC(original);
+    } else {
+      cpu->SetRegister(0, x[0]);
+      cpu->SetPC(cpu->GetRegister(30));
+    }
+    return true;
+  }
   void CallSVC(std::uint32_t svc) override {
-    if (fast_call(svc))
+    if (svc >= FIRST_NATIVE_SVC ? native_call(svc) : fast_call(svc))
       return;
     halting_svc = svc;
     cpu->HaltExecution(HaltReasonSvc);
@@ -619,6 +642,9 @@ public:
       config.unsafe_optimizations = true;
       config.optimizations |=
           Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor;
+      // On x86, making sure that results that aren't numbers have exactly the
+      // same bits as on ARM takes several times as long as the calculation.
+      config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN;
     }
     cpu = std::make_unique<Dynarmic::A64::Jit>(config);
     env.cpu = cpu.get();
@@ -626,6 +652,14 @@ public:
 
   static std::uint64_t address(std::uint32_t value) {
     return value ? UPPER | value : 0;
+  }
+  // x29 and x30 usually contain addresses, but code that needs many registers
+  // uses them for other things too. So the upper half only gets filled in if
+  // the emulator has changed the register.
+  static void update(std::uint64_t &x, std::uint32_t value) {
+    if (std::uint32_t(x) != value) {
+      x = address(value);
+    }
   }
 
   const std::uint32_t *regs() const override { return regs32.data(); }
@@ -662,8 +696,8 @@ public:
                            const FastCallContext *fast_calls,
                            std::uint64_t *ticks) override {
     env.fast_calls = fast_calls;
-    x_regs[29] = address(regs32[7]);
-    x_regs[30] = address(regs32[14]);
+    update(x_regs[29], regs32[7]);
+    update(x_regs[30], regs32[14]);
     cpu->SetRegisters(x_regs);
     std::array<Dynarmic::A64::Vector, 32> vectors;
     static_assert(sizeof(vectors) == sizeof(v_regs));

@@ -33,6 +33,7 @@ const LC_DYLD_INFO_ONLY: u32 = 0x80000022;
 const LC_LOAD_WEAK_DYLIB: u32 = 0x80000018;
 const LC_REEXPORT_DYLIB: u32 = 0x8000001f;
 const LC_MAIN: u32 = 0x80000028;
+const LC_FUNCTION_STARTS: u32 = 0x26;
 const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 const LC_DYLD_CHAINED_FIXUPS: u32 = 0x80000034;
 
@@ -54,6 +55,8 @@ pub struct Info64 {
     pub path: String,
     /// The app has a copy of this library, but hasn't loaded it yet.
     pub deferred: bool,
+    /// Addresses of all functions
+    pub function_starts: Vec<u32>,
 }
 
 #[derive(Debug)]
@@ -629,6 +632,22 @@ pub fn load(bytes: &[u8], mem: &mut Mem, name: String, load_addr: u32) -> Res<Ma
                     }
                     let value = loader.slide(file.u64(symbol + 8)?);
                     exported_symbols.insert(strings.cstr(file.u32(symbol)? as usize)?, value);
+                }
+            }
+            LC_FUNCTION_STARTS => {
+                let offset = command.u32(8)? as usize;
+                let size = command.u32(12)? as usize;
+                let data = Data(file.bytes(offset, size)?);
+                let (mut offset, mut start) = (0, load_addr);
+                while offset < size {
+                    let difference = data.uleb(&mut offset)?;
+                    if difference == 0 {
+                        break;
+                    }
+                    start = start.wrapping_add(difference as u32);
+                    if start < last_segment_end {
+                        loader.info.function_starts.push(start);
+                    }
                 }
             }
             _ => (),

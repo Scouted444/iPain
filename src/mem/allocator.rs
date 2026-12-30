@@ -406,9 +406,84 @@ mod collections {
 }
 use collections::{ChunkMap, SizeBucketedChunkMap};
 
+/// Small allocations of 64-bit apps, which make millions of them. There are
+/// blocks of memory for each size, and lists of what's free in them.
+struct SmallAllocator {
+    /// For each block of memory, the size of what's in it in multiples of
+    /// [MIN_CHUNK_SIZE], or 0 if it doesn't belong to this.
+    size_of_block: Box<[u8]>,
+    /// By size
+    free: Vec<Vec<VAddr>>,
+    /// One bit for each multiple of [MIN_CHUNK_SIZE] where an allocation starts
+    used: Vec<u64>,
+}
+impl SmallAllocator {
+    const BLOCK_SIZE: GuestUSize = 64 * 1024;
+    /// How much to get from the VM allocator at once
+    const GROWTH: GuestUSize = 1024 * 1024;
+    const MAX_SIZE: GuestUSize = 1024;
+
+    fn new() -> SmallAllocator {
+        SmallAllocator {
+            size_of_block: vec![0; (1 << 32) / Self::BLOCK_SIZE as usize].into(),
+            free: vec![Vec::new(); (Self::MAX_SIZE / MIN_CHUNK_SIZE) as usize + 1],
+            // Most of this never gets touched, so it doesn't need memory.
+            used: vec![0; (1 << 32) / MIN_CHUNK_SIZE as usize / 64],
+        }
+    }
+    #[inline(always)]
+    fn class_of(size: GuestUSize) -> usize {
+        size.div_ceil(MIN_CHUNK_SIZE).max(1) as usize
+    }
+    #[inline(always)]
+    fn alloc(&mut self, size: GuestUSize) -> Option<Chunk> {
+        if size > Self::MAX_SIZE {
+            return None;
+        }
+        let class = Self::class_of(size);
+        let base = self.free[class].pop()?;
+        let index = (base / MIN_CHUNK_SIZE) as usize;
+        self.used[index / 64] |= 1 << (index % 64);
+        Some(Chunk::new(base, class as GuestUSize * MIN_CHUNK_SIZE))
+    }
+    #[inline(always)]
+    fn size_of(&self, base: VAddr) -> Option<GuestUSize> {
+        let class = self.size_of_block[(base / Self::BLOCK_SIZE) as usize];
+        let index = (base / MIN_CHUNK_SIZE) as usize;
+        let is_used = base.is_multiple_of(MIN_CHUNK_SIZE)
+            && self.used[index / 64] >> (index % 64) & 1 != 0;
+        (class != 0 && is_used).then_some(GuestUSize::from(class) * MIN_CHUNK_SIZE)
+    }
+    #[inline(always)]
+    fn free(&mut self, base: VAddr) -> Option<GuestUSize> {
+        let size = self.size_of(base)?;
+        let index = (base / MIN_CHUNK_SIZE) as usize;
+        self.used[index / 64] &= !(1 << (index % 64));
+        self.free[Self::class_of(size)].push(base);
+        Some(size)
+    }
+    /// Use a block of memory for a size.
+    fn add_block(&mut self, block: VAddr, size: GuestUSize) {
+        let class = Self::class_of(size);
+        let size = class as GuestUSize * MIN_CHUNK_SIZE;
+        self.size_of_block[(block / Self::BLOCK_SIZE) as usize] = class as u8;
+        let count = Self::BLOCK_SIZE / size;
+        // The lowest address gets used first.
+        self.free[class].extend((0..count).rev().map(|i| block + i * size));
+    }
+}
+impl std::fmt::Debug for SmallAllocator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SmallAllocator")
+    }
+}
+
 /// Tracks which memory is in use and makes allocations from it.
 #[derive(Debug)]
 pub struct HeapAllocator {
+    small: Option<SmallAllocator>,
+    /// Blocks for [Self::small] that aren't in use yet
+    empty_blocks: Vec<VAddr>,
     used_chunks: ChunkMap,
     unused_chunks: SizeBucketedChunkMap,
     // These are chunks that are managed by an external allocator
@@ -439,6 +514,8 @@ impl HeapAllocator {
         }
 
         HeapAllocator {
+            small: crate::abi64::is_64bit().then(SmallAllocator::new),
+            empty_blocks: Vec::new(),
             used_chunks: Default::default(),
             unused_chunks,
             external_chunks: Default::default(),
@@ -446,9 +523,51 @@ impl HeapAllocator {
         }
     }
 
+    /// Like [Self::alloc], but it only works if it's very easy.
+    #[inline(always)]
+    pub fn fast_alloc(&mut self, size: GuestUSize) -> Option<VAddr> {
+        self.small.as_mut()?.alloc(size).map(|chunk| chunk.base)
+    }
+    /// Like [Self::free], but it only works if it's very easy.
+    #[inline(always)]
+    pub fn fast_free(&mut self, base: VAddr) -> Option<GuestUSize> {
+        self.small.as_mut()?.free(base)
+    }
+    /// Like [Self::find_allocated_size], but it only works if it's very easy.
+    #[inline(always)]
+    pub fn fast_size(&self, base: VAddr) -> Option<GuestUSize> {
+        self.small.as_ref()?.size_of(base)
+    }
+
+    fn alloc_small(&mut self, vm: &mut VMAllocator, size: GuestUSize) -> Option<Chunk> {
+        let small = self.small.as_mut()?;
+        if size > SmallAllocator::MAX_SIZE {
+            return None;
+        }
+        if let Some(chunk) = small.alloc(size) {
+            return Some(chunk);
+        }
+        if self.empty_blocks.is_empty() {
+            let (block_size, growth) = (SmallAllocator::BLOCK_SIZE, SmallAllocator::GROWTH);
+            let chunk = vm.allocate(None, growth).ok()?;
+            self.backing_chunks.push(chunk);
+            // The parts before and after whole blocks stay unused, which is
+            // less than one block.
+            let first = chunk.base.next_multiple_of(block_size);
+            let count = (chunk.base + growth - first) / block_size;
+            self.empty_blocks
+                .extend((0..count).rev().map(|i| first + i * block_size));
+        }
+        small.add_block(self.empty_blocks.pop()?, size);
+        small.alloc(size)
+    }
+
     pub fn alloc(&mut self, vm: &mut VMAllocator, size: GuestUSize) -> Option<Chunk> {
         let size = size.max(MIN_CHUNK_SIZE);
         let size = Self::align(size, MIN_CHUNK_SIZE);
+        if let Some(alloc) = self.alloc_small(vm, size) {
+            return Some(alloc);
+        }
 
         let alloc = if size > Self::HEAP_ALLOCATION_THRESHOLD {
             let alloc = vm.allocate(None, size).ok()?;
@@ -513,6 +632,9 @@ impl HeapAllocator {
 
     /// This is used for realloc
     pub fn find_allocated_size(&mut self, base: VAddr) -> GuestUSize {
+        if let Some(size) = self.fast_size(base) {
+            return size;
+        }
         if let Some(size) = self.external_chunks.get_size_with_base(base) {
             return size.get();
         }
@@ -525,6 +647,9 @@ impl HeapAllocator {
     /// Returns the size of the freed chunk so it can be zeroed if desired
     #[must_use]
     pub fn free(&mut self, vm: &mut VMAllocator, base: VAddr) -> GuestUSize {
+        if let Some(size) = self.fast_free(base) {
+            return size;
+        }
         if let Some(freed) = self.external_chunks.remove_with_base(base) {
             vm.deallocate(freed.base, freed.size.get());
             return freed.size.get();
@@ -670,5 +795,38 @@ impl VMAllocator {
         self.used_chunks.insert(alloc);
 
         Ok(alloc)
+    }
+}
+
+#[cfg(test)]
+mod small_allocator_tests {
+    use super::*;
+
+    #[test]
+    fn small_allocations() {
+        let mut vm = VMAllocator::new(0x1000, 0x1000_0000);
+        let mut heap = HeapAllocator::new(&mut vm, 0);
+        heap.small = Some(SmallAllocator::new());
+
+        let mut chunks = Vec::new();
+        for i in 0..200_000u32 {
+            let size = i * 7919 % 1100;
+            let chunk = heap.alloc(&mut vm, size).unwrap();
+            assert!(chunk.size.get() >= size.max(1) && chunk.base.is_multiple_of(16));
+            assert_eq!(heap.find_allocated_size(chunk.base), chunk.size.get());
+            chunks.push(chunk);
+        }
+        chunks.sort_by_key(|chunk| chunk.base);
+        assert!(chunks
+            .windows(2)
+            .all(|pair| pair[0].last_byte() < pair[1].base));
+
+        // Each can be freed once, and only by its start.
+        let chunk = chunks[1000];
+        assert_eq!(heap.free(&mut vm, chunk.base + 8), 0);
+        assert_eq!(heap.free(&mut vm, chunk.base), chunk.size.get());
+        assert_eq!(heap.free(&mut vm, chunk.base), 0);
+        // The memory gets used again.
+        assert_eq!(heap.alloc(&mut vm, chunk.size.get()), Some(chunk));
     }
 }

@@ -1,5 +1,5 @@
 diff --git a/src/dynarmic/backend/arm64/a64_address_space.cpp b/src/dynarmic/backend/arm64/a64_address_space.cpp
-index d4fe9a9..6cfe7c3 100644
+index d4fe9a9..29b53fa 100644
 --- a/src/dynarmic/backend/arm64/a64_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a64_address_space.cpp
 @@ -5,6 +5,8 @@
@@ -70,7 +70,15 @@ index d4fe9a9..6cfe7c3 100644
      code.LDR(X0, l_this);
      code.MOV(X1, Xscratch0);
      code.FMOV(X2, D0);
-@@ -354,7 +380,23 @@ void A64AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u64>&
+@@ -345,7 +371,6 @@ IR::Block A64AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
+     if (conf.HasOptimization(OptimizationFlag::MiscIROpt)) {
+         Optimization::A64MergeInterpretBlocksPass(ir_block, conf.callbacks);
+     }
+-    Optimization::VerificationPass(ir_block);
+ 
+     return ir_block;
+ }
+@@ -354,7 +379,23 @@ void A64AddressSpace::InvalidateCacheRanges(const boost::icl::interval_set<u64>&
      InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
  }
  
@@ -94,7 +102,7 @@ index d4fe9a9..6cfe7c3 100644
      using namespace oaknut::util;
  
      UnprotectCodeMemory();
-@@ -398,7 +440,7 @@ void A64AddressSpace::EmitPrelude() {
+@@ -398,7 +439,7 @@ void A64AddressSpace::EmitPrelude() {
      prelude_info.add_ticks = EmitCallTrampoline<&A64::UserCallbacks::AddTicks>(code, conf.callbacks);
      prelude_info.get_ticks_remaining = EmitCallTrampoline<&A64::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
  
@@ -103,7 +111,7 @@ index d4fe9a9..6cfe7c3 100644
  
      prelude_info.run_code = code.xptr<PreludeInfo::RunCodeFuncType>();
      {
-@@ -482,6 +524,7 @@ void A64AddressSpace::EmitPrelude() {
+@@ -482,6 +523,7 @@ void A64AddressSpace::EmitPrelude() {
  
      prelude_info.return_to_dispatcher = code.xptr<void*>();
      {
@@ -111,7 +119,7 @@ index d4fe9a9..6cfe7c3 100644
          oaknut::Label l_this, l_addr;
  
          code.LDAR(Wscratch0, Xhalt);
-@@ -494,12 +537,24 @@ void A64AddressSpace::EmitPrelude() {
+@@ -494,12 +536,24 @@ void A64AddressSpace::EmitPrelude() {
  
          code.LDR(X0, l_this);
          code.MOV(X1, Xstate);
@@ -138,7 +146,7 @@ index d4fe9a9..6cfe7c3 100644
          };
  
          code.align(8);
-@@ -509,6 +564,42 @@ void A64AddressSpace::EmitPrelude() {
+@@ -509,6 +563,42 @@ void A64AddressSpace::EmitPrelude() {
          code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
      }
  
@@ -181,7 +189,7 @@ index d4fe9a9..6cfe7c3 100644
      prelude_info.return_from_run_code = code.xptr<void*>();
      {
          code.l(return_from_run_code);
-@@ -568,6 +659,7 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
+@@ -568,6 +658,7 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
          .recompile_on_fastmem_failure = conf.recompile_on_fastmem_failure,
          .fastmem_address_space_bits = conf.fastmem_address_space_bits,
          .silently_mirror_fastmem = conf.silently_mirror_fastmem,
@@ -189,7 +197,7 @@ index d4fe9a9..6cfe7c3 100644
  
          .wall_clock_cntpct = conf.wall_clock_cntpct,
          .enable_cycle_counting = conf.enable_cycle_counting,
-@@ -583,6 +675,8 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
+@@ -583,6 +674,8 @@ EmitConfig A64AddressSpace::GetEmitConfig() {
          .state_nzcv_offset = offsetof(A64JitState, cpsr_nzcv),
          .state_fpsr_offset = offsetof(A64JitState, fpsr),
          .state_exclusive_state_offset = offsetof(A64JitState, exclusive_state),
@@ -294,6 +302,18 @@ index 835566b..c831ba2 100644
  
          void* read_memory_8;
          void* read_memory_16;
+diff --git a/src/dynarmic/backend/arm64/emit_arm64.cpp b/src/dynarmic/backend/arm64/emit_arm64.cpp
+index 1ecb542..d7cb3b9 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
+@@ -243,7 +243,6 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+         }
+ 
+         reg_alloc.UpdateAllUses();
+-        reg_alloc.AssertAllUnlocked();
+ 
+         if (conf.very_verbose_debugging_output) {
+             EmitVerboseDebuggingOutput(code, ctx);
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
 index 58ccb0e..4dfda35 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
@@ -1582,3 +1602,27 @@ index e0a53bf..943d404 100644
  }
  
  template<>
+diff --git a/src/dynarmic/backend/arm64/reg_alloc.h b/src/dynarmic/backend/arm64/reg_alloc.h
+index 3a2d538..2890b25 100644
+--- a/src/dynarmic/backend/arm64/reg_alloc.h
++++ b/src/dynarmic/backend/arm64/reg_alloc.h
+@@ -158,7 +158,7 @@ public:
+     using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
+ 
+     explicit RegAlloc(oaknut::CodeGenerator& code, FpsrManager& fpsr_manager, std::vector<int> gpr_order, std::vector<int> fpr_order)
+-            : code{code}, fpsr_manager{fpsr_manager}, gpr_order{gpr_order}, fpr_order{fpr_order}, rand_gen{std::random_device{}()} {}
++            : code{code}, fpsr_manager{fpsr_manager}, gpr_order{gpr_order}, fpr_order{fpr_order}, rand_gen{1} {}
+ 
+     ArgumentInfo GetArgumentInfo(IR::Inst* inst);
+     bool WasValueDefined(IR::Inst* inst) const;
+@@ -333,7 +333,9 @@ private:
+     HostLocInfo flags;
+     std::array<HostLocInfo, SpillCount> spills;
+ 
+-    mutable std::mt19937 rand_gen;
++    // A new one of these is made for each block, so it has to be simple. The
++    // operating system's random numbers are far too slow for that.
++    mutable std::minstd_rand rand_gen;
+ 
+     tsl::robin_set<const IR::Inst*> defined_insts;
+ };

@@ -50,12 +50,14 @@ mod mach_o64;
 mod matrix;
 mod modern;
 mod mem;
+mod native_code;
 mod metal;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod native_crash;
 mod objc;
 mod options;
 mod paths;
+mod performance;
 mod stack;
 mod sleep;
 mod window;
@@ -325,6 +327,8 @@ fn run<T: Iterator<Item = String>>(mut args: T) -> Result<(), String> {
         }
     );
     echo!();
+
+    performance::start_app();
 
     if required_device_capabilities.contains(&"opengles-2")
         || required_device_capabilities.contains(&"opengles-3")

@@ -20,8 +20,21 @@ use std::collections::HashMap;
 pub struct State {
     threads: HashMap<pthread_t, ThreadHostObject>,
     main_thread_object_created: bool,
+    /// The same as in [Self::threads], but by [ThreadId]. 0 if it doesn't exist
+    /// yet.
+    objects: Vec<u32>,
 }
 impl State {
+    fn set_object(&mut self, thread: ThreadId, object: pthread_t) {
+        if self.objects.len() <= thread {
+            self.objects.resize(thread + 1, 0);
+        }
+        self.objects[thread] = object.to_bits();
+    }
+    /// For [crate::fast_calls]: the result of [pthread_self], or 0.
+    pub fn object_of(&self, thread: ThreadId) -> u32 {
+        self.objects.get(thread).copied().unwrap_or(0)
+    }
     fn get(env: &mut Environment) -> &mut Self {
         &mut env.libc_state.pthread.thread
     }
@@ -215,6 +228,7 @@ pub fn pthread_create(
     env.mem.write(thread, opaque);
 
     assert!(!State::get(env).threads.contains_key(&opaque));
+    State::get(env).set_object(thread_id, opaque);
     State::get(env).threads.insert(
         opaque,
         ThreadHostObject {
@@ -252,6 +266,7 @@ pub fn pthread_self(env: &mut Environment) -> pthread_t {
         });
 
         assert!(!State::get(env).threads.contains_key(&opaque));
+        State::get(env).set_object(0, opaque);
         State::get(env).threads.insert(
             opaque,
             ThreadHostObject {
