@@ -1,10 +1,12 @@
 name: Windows build
 
+# publish.yml runs this for main.
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!main"]
     tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
@@ -36,6 +38,11 @@ jobs:
         with:
           name: iPain-windows
           path: target/iPain-windows/
+      # The same as one file, for the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPain-windows-zip
+          path: target/iPain-windows.zip
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         run: dev-scripts/attach-to-release.sh target/iPain-windows.zip windows.zip

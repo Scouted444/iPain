@@ -1,0 +1,40 @@
+name: Publish
+
+# Builds main. If the version in Cargo.toml has no release yet, it gets one
+# with the files for Windows and Android.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+  publish:
+    needs: [windows, android]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iPain-windows-zip
+          path: files
+      - uses: actions/download-artifact@v4
+        with:
+          name: iPain-android
+          path: files
+      - run: dev-scripts/publish.sh files
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE }}
+          GH_TOKEN: ${{ github.token }}
