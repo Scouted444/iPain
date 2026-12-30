@@ -162,7 +162,7 @@ impl Canvas {
         )
     }
 
-    fn blend(&mut self, x: i32, y: i32, color: Color, alpha: f32) {
+    pub fn blend(&mut self, x: i32, y: i32, color: Color, alpha: f32) {
         if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
             return;
         }
@@ -199,6 +199,17 @@ impl Canvas {
             }
         }
     }
+    /// A round spot, which can be smaller than a pixel
+    pub fn dot(&mut self, (x, y): (f32, f32), radius: f32, color: Color, alpha: f32) {
+        let (x, y, radius) = (x * self.scale, y * self.scale, radius * self.scale);
+        for py in (y - radius - 1.0).floor() as i32..(y + radius + 1.0).ceil() as i32 {
+            for px in (x - radius - 1.0).floor() as i32..(x + radius + 1.0).ceil() as i32 {
+                let (dx, dy) = (px as f32 + 0.5 - x, py as f32 + 0.5 - y);
+                let covered = (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                self.blend(px, py, color, covered * alpha);
+            }
+        }
+    }
     /// Fill a part of a row of physical pixels.
     pub fn span(&mut self, y: i32, from: f32, to: f32, color: Color) {
         for x in from.floor() as i32..to.ceil() as i32 {
@@ -220,10 +231,17 @@ impl Canvas {
     }
     /// Copy another canvas to this one.
     pub fn copy(&mut self, from: &Canvas, x: f32, y: f32) {
-        let (x, y) = ((x * self.scale).round() as usize, (y * self.scale).round() as usize);
+        let (x, y) = ((x * self.scale).round() as usize, (y * self.scale).round() as isize);
         let width = from.width.min(self.width.saturating_sub(x));
-        for row in 0..from.height.min(self.height.saturating_sub(y)) {
-            let to = ((y + row) * self.width + x) * 4;
+        for row in 0..from.height {
+            // It can be partly outside when it's scrolled.
+            let Some(line) = y.checked_add_unsigned(row).and_then(|y| usize::try_from(y).ok()) else {
+                continue;
+            };
+            if line >= self.height {
+                break;
+            }
+            let to = (line * self.width + x) * 4;
             let source = row * from.width * 4;
             self.pixels[to..to + width * 4]
                 .copy_from_slice(&from.pixels[source..source + width * 4]);

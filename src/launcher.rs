@@ -13,6 +13,7 @@
 mod android;
 mod canvas;
 mod library;
+mod saves;
 mod themes;
 
 use crate::image::Image;
@@ -24,7 +25,7 @@ use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender};
@@ -45,7 +46,8 @@ const MARGIN: f32 = 18.0;
 /// Size of the pictures of themes, and of the window that shows them
 const PREVIEW: (f32, f32) = (164.0, 100.0);
 const PREVIEW_STEP: (f32, f32) = (182.0, 138.0);
-const CHOOSER: (f32, f32) = (182.0 * 3.0 + 22.0, 138.0 * 3.0 + 22.0);
+/// Height of the part of that window with the button
+const CHOOSER_END: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Action {
@@ -61,6 +63,10 @@ enum Action {
     ChangePicture,
     CloseThemes,
     UseTheme(usize),
+    /// Add the app to the phone's home screen.
+    AddToHomeScreen,
+    ExportSave,
+    ImportSave,
     /// For places where a click shouldn't do anything
     Nothing,
 }
@@ -68,10 +74,38 @@ enum Action {
 enum Request {
     Inspect(Vec<PathBuf>),
     Add(PathBuf, Vec<(String, PathBuf)>),
+    /// Write the save of an app to a file.
+    ExportSave { app: SavedApp, to: PathBuf },
+    /// Replace the save of an app with one from a file.
+    ImportSave { app: SavedApp, from: PathBuf },
+    /// Give an app the save of another one.
+    CopySave { app: SavedApp, from: SavedApp },
 }
+
+/// What's necessary for handling an app's save
+struct SavedApp {
+    name: String,
+    version: String,
+    identifier: String,
+}
+impl SavedApp {
+    fn of(app: &App) -> Self {
+        SavedApp {
+            name: app.name.clone(),
+            version: app.version.clone(),
+            identifier: app.identifier.clone(),
+        }
+    }
+    fn folder(&self) -> PathBuf {
+        saves::folder(&self.identifier)
+    }
+}
+
 enum Response {
     Found(Box<App>),
     Added(Box<App>),
+    Exported { app: SavedApp, to: PathBuf },
+    Done(String),
     Failed(String),
     Idle,
 }
@@ -106,8 +140,17 @@ struct Library {
     /// The selected app could be somewhere outside of the window.
     needs_to_be_visible: bool,
     is_choosing_theme: bool,
-    /// Pictures of all themes
-    previews: Vec<Canvas>,
+    /// Pictures of themes. They take a moment to draw, so that only happens for
+    /// those that are visible.
+    previews: Vec<Option<Canvas>>,
+    theme_scroll: f32,
+    theme_columns: usize,
+    theme_needs_to_be_visible: bool,
+    /// A save to import, and since when it's there
+    #[cfg(target_os = "android")]
+    picked_save: Option<(SavedApp, PathBuf, Instant)>,
+    /// Whether there's a home screen where apps can be added
+    has_home_screen: bool,
     requests: Sender<Request>,
     responses: Receiver<Response>,
 }
@@ -133,9 +176,88 @@ fn worker(requests: Receiver<Request>, responses: Sender<Response>) {
                     Err(e) => Response::Failed(e),
                 });
             }
+            Request::ExportSave { app, to } => {
+                let result = saves::export(&app.folder(), &app.identifier, &to);
+                let _ = responses.send(match result {
+                    Ok(()) => Response::Exported { app, to },
+                    Err(e) => Response::Failed(e),
+                });
+            }
+            Request::ImportSave { app, from } => {
+                let result = saves::import(&from, &app.folder(), &app.identifier);
+                #[cfg(target_os = "android")]
+                let _ = std::fs::remove_file(&from);
+                let _ = responses.send(match result {
+                    Ok(()) => Response::Done(format!("{} has the imported save now.", app.name)),
+                    Err(e) => Response::Failed(e),
+                });
+            }
+            Request::CopySave { app, from } => {
+                let result = saves::copy(
+                    (&from.folder(), &from.identifier),
+                    (&app.folder(), &app.identifier),
+                );
+                let _ = responses.send(match result {
+                    Ok(()) => Response::Done(format!("{} continues with your save.", app.name)),
+                    Err(e) => Response::Failed(e),
+                });
+            }
         }
         let _ = responses.send(Response::Idle);
     }
+}
+
+fn is_save(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip") || extension == "save")
+}
+
+/// Let the user pick a save, or where it should be stored.
+#[cfg(not(target_os = "android"))]
+fn choose_save(title: &str, new_name: Option<&str>) -> Option<PathBuf> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        let dialog = rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter("Saved games", &["zip"]);
+        match new_name {
+            Some(name) => dialog.set_file_name(name).save_file(),
+            None => dialog.pick_file(),
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let mut command = Command::new("zenity");
+        command.args(["--file-selection", &format!("--title={title}")]);
+        command.arg("--file-filter=Saved games | *.zip");
+        if let Some(name) = new_name {
+            command.args(["--save", "--confirm-overwrite", &format!("--filename={name}")]);
+        }
+        let output = command.output().ok()?;
+        let path = String::from_utf8_lossy(&output.stdout).trim_end().to_string();
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+}
+
+/// Ask a question. "Cancel" is always possible.
+fn confirm(
+    window: Option<&sdl2::video::Window>,
+    title: &str,
+    text: &str,
+    (yes, no): (&str, &str),
+) -> bool {
+    use sdl2::messagebox::*;
+    let button = |id, text, flags| ButtonData {
+        flags,
+        button_id: id,
+        text,
+    };
+    let buttons = [
+        button(1, yes, MessageBoxButtonFlag::NOTHING),
+        button(0, no, MessageBoxButtonFlag::ESCAPEKEY_DEFAULT),
+    ];
+    let clicked = show_message_box(MessageBoxFlag::WARNING, &buttons, title, text, window, None);
+    matches!(clicked, Ok(ClickedButton::CustomButton(button)) if button.button_id == 1)
 }
 
 /// Let the user pick a file, if there is a way to do that.
@@ -248,7 +370,14 @@ impl Library {
             is_dragging: false,
             needs_to_be_visible: false,
             is_choosing_theme: false,
-            previews: Vec::new(),
+            previews: THEMES.iter().map(|_| None).collect(),
+            theme_scroll: 0.0,
+            theme_columns: 3,
+            theme_needs_to_be_visible: false,
+            #[cfg(target_os = "android")]
+            picked_save: None,
+            has_home_screen: cfg!(target_os = "android")
+                || std::env::var_os("IPAIN_HANDHELD").is_some(),
             requests,
             responses,
         }
@@ -337,6 +466,108 @@ impl Library {
         }
     }
 
+    fn add_to_home_screen(&mut self) -> Result<(), String> {
+        let Some(app) = self.selected_app().filter(|app| !app.is_encrypted) else {
+            return Ok(());
+        };
+        #[cfg(target_os = "android")]
+        android::add_to_home_screen(app)?;
+        #[cfg(not(target_os = "android"))]
+        log!("There's no home screen for {} here.", app.name);
+        Ok(())
+    }
+
+    fn export_save(&mut self) -> Result<(), String> {
+        let Some(app) = self.selected_app().map(SavedApp::of) else {
+            return Ok(());
+        };
+        if !saves::exists(&app.folder()) {
+            return Err(format!("{} hasn't saved anything yet.", app.name));
+        }
+        // The user picks a place for it afterwards.
+        #[cfg(target_os = "android")]
+        let to = Some(crate::paths::user_data_base_path().join("outgoing/save.zip"));
+        #[cfg(not(target_os = "android"))]
+        let to = choose_save("Export save", Some(&saves::file_name(&app.name, &app.version)));
+        if let Some(to) = to {
+            self.is_busy = true;
+            self.message = Some("Exporting the save…".to_string());
+            self.requests.send(Request::ExportSave { app, to }).unwrap();
+        }
+        Ok(())
+    }
+
+    fn choose_import(&mut self, window: &sdl2::video::Window) -> Result<(), String> {
+        let Some(app) = self.selected_app().map(SavedApp::of) else {
+            return Ok(());
+        };
+        #[cfg(target_os = "android")]
+        {
+            // It appears in a folder that update() looks at.
+            let _ = window;
+            android::send(android::PICK_SAVE, &[library::safe_name(&app.identifier)]);
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(from) = choose_save("Import save", None) {
+            self.import_save(app, from, Some(window));
+        }
+        Ok(())
+    }
+
+    fn import_save(&mut self, app: SavedApp, from: PathBuf, window: Option<&sdl2::video::Window>) {
+        let path = self
+            .apps
+            .iter()
+            .find(|other| other.identifier == app.identifier)
+            .map(|app| app.path.clone());
+        if path.is_some_and(|path| self.running.contains_key(&path)) {
+            self.message = Some(format!("Stop {} first, then import the save.", app.name));
+            return;
+        }
+        let question = format!(
+            "{} already has a save. Importing this one replaces it, and that can't be undone.",
+            app.name
+        );
+        if saves::exists(&app.folder())
+            && !confirm(window, "Import save", &question, ("Replace", "Cancel"))
+        {
+            #[cfg(target_os = "android")]
+            let _ = std::fs::remove_file(from);
+            return;
+        }
+        self.is_busy = true;
+        self.message = Some("Importing the save…".to_string());
+        self.requests.send(Request::ImportSave { app, from }).unwrap();
+    }
+
+    /// If another copy of a new app is already here, the user probably wants to
+    /// continue with that one's save.
+    fn offer_save(&mut self, app: SavedApp) {
+        if saves::exists(&app.folder()) {
+            return;
+        }
+        let Some(from) = self
+            .apps
+            .iter()
+            .filter(|other| other.identifier != app.identifier)
+            .filter(|other| saves::is_same_name(&other.name, &app.name))
+            .map(SavedApp::of)
+            .find(|other| saves::exists(&other.folder()))
+        else {
+            return;
+        };
+        let question = format!(
+            "This seems to be another copy of {} {}. Should it continue with the save from \
+             there? The old copy keeps it too.",
+            from.name, from.version
+        );
+        if confirm(None, "Use your save?", &question, ("Use save", "Start new")) {
+            self.is_busy = true;
+            self.message = Some("Copying the save…".to_string());
+            self.requests.send(Request::CopySave { app, from }).unwrap();
+        }
+    }
+
     /// The window is in front again. On Android, that's how we know that an app
     /// has ended.
     fn come_back(&mut self) {
@@ -355,6 +586,28 @@ impl Library {
         #[cfg(target_os = "android")]
         for file in android::new_files() {
             self.add(file);
+            changed = true;
+        }
+        #[cfg(target_os = "android")]
+        for file in android::new_saves() {
+            let id = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let app = self
+                .apps
+                .iter()
+                .find(|app| library::safe_name(&app.identifier) == id);
+            match app.map(SavedApp::of) {
+                Some(app) => self.picked_save = Some((app, file, Instant::now())),
+                None => drop(std::fs::remove_file(file)),
+            }
+        }
+        // There can be a question about it, and the library should be visible
+        // behind that.
+        #[cfg(target_os = "android")]
+        if let Some((app, file, _)) = self
+            .picked_save
+            .take_if(|(_, _, since)| since.elapsed() > Duration::from_millis(1500))
+        {
+            self.import_save(app, file, None);
             changed = true;
         }
         let mut ended = Vec::new();
@@ -392,10 +645,31 @@ impl Library {
                 Response::Found(app) => self.insert(*app),
                 Response::Added(app) => {
                     let path = app.path.clone();
+                    #[cfg(target_os = "android")]
+                    android::send(
+                        android::SET_PINNED,
+                        &[path.to_string_lossy().into_owned(), "yes".to_string()],
+                    );
                     self.message = None;
+                    let new = SavedApp::of(&app);
                     self.insert(*app);
                     self.select(Some(path));
+                    self.offer_save(new);
                 }
+                Response::Exported { app, to } => {
+                    #[cfg(target_os = "android")]
+                    {
+                        self.message = None;
+                        let name = saves::file_name(&app.name, &app.version);
+                        android::send(android::SAVE_FILE, &[to.to_string_lossy().into_owned(), name]);
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let file_name = to.file_name().unwrap_or_default().to_string_lossy();
+                        self.message = Some(format!("Exported {}: {file_name}", app.name));
+                    }
+                }
+                Response::Done(message) => self.message = Some(message),
                 Response::Failed(e) => self.message = Some(e),
                 Response::Idle => {
                     self.is_busy = false;
@@ -444,6 +718,7 @@ impl Library {
             }
             Action::ShowThemes => {
                 self.is_choosing_theme = true;
+                self.theme_needs_to_be_visible = true;
                 Ok(())
             }
             Action::CloseThemes => {
@@ -461,6 +736,9 @@ impl Library {
                 themes::save_picture(self.has_fast_picture);
                 Ok(())
             }
+            Action::AddToHomeScreen => self.add_to_home_screen(),
+            Action::ExportSave => self.export_save(),
+            Action::ImportSave => self.choose_import(window),
             Action::Nothing => Ok(()),
         };
         if let Err(e) = result {
@@ -491,36 +769,24 @@ impl Library {
     }
 
     fn remove(&mut self, window: &sdl2::video::Window) -> Result<(), String> {
-        use sdl2::messagebox::*;
         let Some(app) = self.selected_app() else {
             return Ok(());
         };
-        let button = |id, text, flags| ButtonData {
-            flags,
-            button_id: id,
-            text,
-        };
-        let buttons = [
-            button(1, "Remove", MessageBoxButtonFlag::NOTHING),
-            button(0, "Cancel", MessageBoxButtonFlag::ESCAPEKEY_DEFAULT),
-        ];
-        let clicked = show_message_box(
-            MessageBoxFlag::WARNING,
-            &buttons,
-            "Remove app",
-            &format!(
-                "Remove {} from iPain? The file you added it from stays where it is, and so do \
-                 saved games.",
-                app.name
-            ),
-            Some(window),
-            None,
+        let question = format!(
+            "Remove {} from iPain? The file you added it from stays where it is, and so do \
+             saved games.",
+            app.name
         );
-        if !matches!(clicked, Ok(ClickedButton::CustomButton(button)) if button.button_id == 1) {
+        if !confirm(Some(window), "Remove app", &question, ("Remove", "Cancel")) {
             return Ok(());
         }
         library::remove(app)?;
         let path = app.path.clone();
+        #[cfg(target_os = "android")]
+        android::send(
+            android::SET_PINNED,
+            &[path.to_string_lossy().into_owned(), "no".to_string()],
+        );
         self.apps.retain(|app| app.path != path);
         self.select_last_played();
         Ok(())
@@ -632,7 +898,9 @@ impl Library {
         let size = self.fonts.size_factor;
         let mut x = MARGIN + 6.0;
         let y = height - 34.0;
-        for (letter, meaning) in [("A", "Play"), ("X", "Add app"), ("Y", "Theme")] {
+        let mut buttons = vec![("A", "Play"), ("X", "Add app"), ("Y", "Theme")];
+        buttons.extend(self.has_home_screen.then_some(("R1", "Home screen")));
+        for (letter, meaning) in buttons {
             let badge = Rect::new(x, y, 22.0, 22.0);
             canvas.fill_round(badge, 11.0, theme.label, 1.0);
             let ink = mix(theme.bottom, if theme.label == BLACK { WHITE } else { BLACK }, 0.5);
@@ -799,12 +1067,6 @@ impl Library {
     }
 
     fn draw_themes(&mut self, canvas: &mut Canvas) {
-        if self.previews.is_empty() {
-            self.previews = THEMES
-                .iter()
-                .map(|theme| self.draw_preview(theme, canvas.scale))
-                .collect();
-        }
         let theme = self.theme();
         let size = self.fonts.size_factor;
         let line = canvas.hairline();
@@ -813,11 +1075,19 @@ impl Library {
         canvas.fill_round(all, 0.0, BLACK, 0.42);
         self.buttons.push((all, Action::CloseThemes));
 
+        // As many as there's space for, but it should look like a window.
+        let columns = ((width - 22.0 - 48.0) / PREVIEW_STEP.0).clamp(2.0, 4.0) as usize;
+        self.theme_columns = columns;
+        let rows = THEMES.len().div_ceil(columns) as f32;
+        let (wide, high) = (
+            PREVIEW_STEP.0 * columns as f32 + 22.0,
+            (PREVIEW_STEP.1 * rows + 22.0 + CHOOSER_END).min((height - 28.0).floor()),
+        );
         let place = Rect::new(
-            ((width - CHOOSER.0) / 2.0).round(),
-            ((height - CHOOSER.1) / 2.0).round(),
-            CHOOSER.0,
-            CHOOSER.1,
+            ((width - wide) / 2.0).round(),
+            ((height - high) / 2.0).round(),
+            wide,
+            high,
         );
         let radius = if theme.buttons == Buttons::Outline { 0.0 } else { 9.0 };
         if theme.has_shadows {
@@ -826,15 +1096,41 @@ impl Library {
         canvas.bordered(place, radius, theme.sheet, theme.group_line);
         self.buttons.push((place, Action::Nothing));
 
+        // It starts below the round corners.
+        let corner = 8.0;
+        let view = Rect::new(
+            place.x,
+            place.y + corner,
+            place.width,
+            place.height - corner - CHOOSER_END,
+        );
+        let rows = THEMES.len().div_ceil(columns);
+        let content = PREVIEW_STEP.1 * rows as f32 + 22.0 - corner;
+        if std::mem::take(&mut self.theme_needs_to_be_visible) {
+            let top = PREVIEW_STEP.1 * (self.theme / columns) as f32;
+            let lowest = top + PREVIEW_STEP.1 + 22.0 - corner - view.height;
+            self.theme_scroll = self.theme_scroll.clamp(lowest.min(top), top.max(lowest));
+        }
+        self.theme_scroll = self.theme_scroll.clamp(0.0, (content - view.height).max(0.0));
+
+        // What's scrolled out of the view shouldn't be drawn over the edge.
+        let pixels = |size: f32| (size * canvas.scale).round() as usize;
+        let sides = 2.0;
+        let (inner_width, inner_height) = (view.width - sides * 2.0, view.height);
+        let mut list = Canvas::new(pixels(inner_width), pixels(inner_height), canvas.scale);
+        list.fill(Rect::new(0.0, 0.0, inner_width, inner_height), theme.sheet);
         for (i, other) in THEMES.iter().enumerate() {
-            let (column, row) = ((i % 3) as f32, (i / 3) as f32);
-            let picture = Rect::new(
-                (place.x + 20.0 + PREVIEW_STEP.0 * column).round(),
-                (place.y + 20.0 + PREVIEW_STEP.1 * row).round(),
-                PREVIEW.0,
-                PREVIEW.1,
-            );
-            let cell = Rect::new(picture.x, picture.y, PREVIEW.0, PREVIEW.1 + 28.0);
+            let (column, row) = ((i % columns) as f32, (i / columns) as f32);
+            let x = (20.0 - sides + PREVIEW_STEP.0 * column).round();
+            let y = (20.0 - corner + PREVIEW_STEP.1 * row - self.theme_scroll).round();
+            if y > view.height || y + PREVIEW_STEP.1 < 0.0 {
+                continue;
+            }
+            let picture = Rect::new(x, y, PREVIEW.0, PREVIEW.1);
+            // Only the visible part can be clicked.
+            let top = (view.y + y).max(view.y);
+            let bottom = (view.y + y + PREVIEW.1 + 28.0).min(view.y + view.height);
+            let cell = Rect::new(view.x + sides + x, top, PREVIEW.0, (bottom - top).max(0.0));
             let is_used = i == self.theme;
             let edge = if is_used { 3.0 } else { line };
             let color = match (is_used, cell.contains(self.mouse)) {
@@ -844,16 +1140,31 @@ impl Library {
             };
             // White on white wouldn't show which one it is.
             let color = if is_used && theme.buttons == Buttons::Outline { BLACK } else { color };
-            canvas.fill(picture.inset(-edge), color);
-            canvas.copy(&self.previews[i], picture.x, picture.y);
+            list.fill(picture.inset(-edge), color);
+            if self.previews[i].is_none() {
+                self.previews[i] = Some(self.draw_preview(other, canvas.scale));
+            }
+            if let Some(preview) = &self.previews[i] {
+                list.copy(preview, picture.x, picture.y);
+            }
             let at = (picture.x, picture.y + PREVIEW.1 + 7.0);
             let font = if is_used { &self.fonts.bold } else { &self.fonts.regular };
-            canvas.text(font, 13.0 * size, other.name, at, PREVIEW.0, true, theme.sheet_title, 1);
+            list.text(font, 13.0 * size, other.name, at, PREVIEW.0, true, theme.sheet_title, 1);
             self.buttons.push((cell, Action::UseTheme(i)));
         }
+        if content > view.height {
+            let track = view.height - 16.0;
+            let length = (track * view.height / content).max(28.0);
+            let down = self.theme_scroll / (content - view.height) * (track - length);
+            let bar = Rect::new(inner_width - 9.0, 8.0 + down, 4.0, length);
+            list.fill_round(bar, 2.0, mix(theme.sheet, theme.sheet_text, 0.65), 1.0);
+        }
+        canvas.copy(&list, view.x + sides, view.y);
+        let end = view.y + view.height;
+        canvas.fill(Rect::new(place.x, end, place.width, line), theme.group_line);
         let done = Rect::new(
-            place.x + 20.0 + PREVIEW_STEP.0 * 2.0 + (PREVIEW.0 - 84.0) / 2.0,
-            place.y + 20.0 + PREVIEW_STEP.1 * 2.0 + (PREVIEW.1 - 30.0) / 2.0,
+            place.x + place.width - 20.0 - 84.0,
+            end + (CHOOSER_END - 30.0) / 2.0 - line,
             84.0,
             30.0,
         );
@@ -1177,6 +1488,10 @@ impl Library {
         }
         if !is_encrypted {
             facts.push(("Sharp picture", String::new()));
+            if self.has_home_screen {
+                facts.push(("Home screen", "Add".to_string()));
+            }
+            facts.push(("Save", "Export".to_string()));
             let rect = Rect::new(x, y, inner, 42.0);
             if is_running {
                 self.button(canvas, rect, "Stop", Action::Stop, theme.stop);
@@ -1200,6 +1515,14 @@ impl Library {
         }
 
         let row_height = 34.0;
+        // Where there isn't enough space, keep what can be changed.
+        while y + row_height * facts.len() as f32 >= bottom && facts.len() > 1 {
+            let is_only_text = |name: &str| matches!(name, "Processor" | "Made for");
+            let Some(i) = facts.iter().rposition(|(name, _)| is_only_text(name)) else {
+                break;
+            };
+            facts.remove(i);
+        }
         let rect = Rect::new(x, y, inner, row_height * facts.len() as f32);
         if y + rect.height < bottom {
             self.group(canvas, rect);
@@ -1213,6 +1536,24 @@ impl Library {
                 }
                 if i > 0 {
                     canvas.fill(Rect::new(x, row, inner, canvas.hairline()), theme.group_line);
+                }
+                if matches!(*name, "Home screen" | "Save") {
+                    if *name == "Save" {
+                        let button = Rect::new(x + inner - 134.0, row + 5.0, 60.0, 24.0);
+                        self.button(canvas, button, "Import", Action::ImportSave, theme.other);
+                        let button = Rect::new(x + inner - 68.0, row + 5.0, 60.0, 24.0);
+                        self.button(canvas, button, value, Action::ExportSave, theme.other);
+                    } else {
+                        let button = Rect::new(x + inner - 60.0, row + 5.0, 52.0, 24.0);
+                        let action = Action::AddToHomeScreen;
+                        self.button(canvas, button, value, action, theme.other);
+                        // The whole row is easier to hit.
+                        self.buttons.push((Rect::new(x, row, inner, row_height), action));
+                    }
+                    let at = (x + 12.0, row + (row_height - line_height) / 2.0);
+                    let (font, font_size) = (&self.fonts.bold, 12.5 * size);
+                    canvas.text(font, font_size, name, at, inner, false, theme.group_text, 1);
+                    continue;
                 }
                 let at = row + (row_height - line_height) / 2.0;
                 let (regular, bold) = (&self.fonts.regular, &self.fonts.bold);
@@ -1287,6 +1628,15 @@ impl Library {
         }
     }
 
+    /// What the wheel and a finger move
+    fn scroll_position(&mut self) -> &mut f32 {
+        if self.is_choosing_theme {
+            &mut self.theme_scroll
+        } else {
+            &mut self.scroll
+        }
+    }
+
     fn action_at(&self, position: (f32, f32)) -> Option<Action> {
         self.buttons
             .iter()
@@ -1314,19 +1664,26 @@ impl Library {
     /// React to a button of a gamepad.
     fn press(&mut self, button: Button, window: &sdl2::video::Window, columns: isize) {
         if self.is_choosing_theme {
-            let count = THEMES.len();
-            let by = match button {
-                Button::DPadLeft => count - 1,
-                Button::DPadRight => 1,
-                Button::DPadUp => count - 3,
-                Button::DPadDown => 3,
+            let (now, columns) = (self.theme, self.theme_columns.max(1));
+            let new = match button {
+                Button::DPadLeft => now.checked_sub(1),
+                Button::DPadRight => Some(now + 1),
+                Button::DPadUp => now.checked_sub(columns),
+                // The last row can be shorter.
+                Button::DPadDown if now / columns < (THEMES.len() - 1) / columns => {
+                    Some((now + columns).min(THEMES.len() - 1))
+                }
+                Button::DPadDown => None,
                 Button::A | Button::B | Button::Y | Button::Start => {
                     self.is_choosing_theme = false;
                     return;
                 }
                 _ => return,
             };
-            self.perform(Action::UseTheme((self.theme + by) % count), window);
+            if let Some(new) = new.filter(|&new| new < THEMES.len()) {
+                self.theme_needs_to_be_visible = true;
+                self.perform(Action::UseTheme(new), window);
+            }
             return;
         }
         match button {
@@ -1338,6 +1695,9 @@ impl Library {
             Button::B => self.perform(Action::CloseMessage, window),
             Button::X => self.perform(Action::Add, window),
             Button::Y => self.perform(Action::ShowThemes, window),
+            Button::RightShoulder if self.has_home_screen => {
+                self.perform(Action::AddToHomeScreen, window)
+            }
             _ => (),
         }
     }
@@ -1414,13 +1774,20 @@ pub fn run() -> Result<(), String> {
     let mut events = sdl.event_pump()?;
     let mut library = Library::new();
     let mut needs_drawing = true;
-    let mut came_back = Instant::now();
+    // On Android, a picture can get lost while the window changes or comes back.
+    // So it's drawn a few more times then.
+    const REPEAT: u32 = 5;
+    let mut repeat = REPEAT;
+    let mut last_drawn = Instant::now();
 
     loop {
         let first = events.wait_event_timeout(100);
         let waiting: Vec<Event> = first.into_iter().chain(events.poll_iter()).collect();
         for event in waiting {
             needs_drawing = true;
+            if matches!(event, Event::Window { .. } | Event::AppDidEnterForeground { .. }) {
+                repeat = REPEAT;
+            }
             let position = |x: i32, y: i32| (x as f32 / scale, y as f32 / scale);
             match event {
                 Event::Quit { .. } => return Ok(()),
@@ -1430,7 +1797,7 @@ pub fn run() -> Result<(), String> {
                         let distance = start - library.mouse.1;
                         library.is_dragging |= distance.abs() > 10.0;
                         if library.is_dragging {
-                            library.scroll = scroll + distance;
+                            *library.scroll_position() = scroll + distance;
                         }
                     }
                 }
@@ -1445,8 +1812,11 @@ pub fn run() -> Result<(), String> {
                     let action = library.action_at(library.mouse);
                     library.pressed = action;
                     library.is_dragging = false;
-                    if matches!(action, None | Some(Action::Select(_))) {
-                        library.drag = Some((library.mouse.1, library.scroll));
+                    if matches!(
+                        action,
+                        None | Some(Action::Select(_) | Action::UseTheme(_) | Action::Nothing)
+                    ) {
+                        library.drag = Some((library.mouse.1, *library.scroll_position()));
                     }
                     match action {
                         Some(Action::Select(_)) if clicks == 2 => {
@@ -1465,13 +1835,14 @@ pub fn run() -> Result<(), String> {
                     library.drag = None;
                     let action = library.action_at(position(x, y));
                     let pressed = library.pressed.take();
-                    if let Some(action) = action.filter(|_| action == pressed) {
+                    let was_dragging = std::mem::take(&mut library.is_dragging);
+                    if let Some(action) = action.filter(|_| action == pressed && !was_dragging) {
                         if !matches!(action, Action::Select(_)) {
                             library.perform(action, &window);
                         }
                     }
                 }
-                Event::MouseWheel { y, .. } if !library.is_choosing_theme => library.scroll -= y as f32 * 48.0,
+                Event::MouseWheel { y, .. } => *library.scroll_position() -= y as f32 * 48.0,
                 Event::KeyDown {
                     keycode: Some(key), ..
                 } if library.is_choosing_theme => {
@@ -1532,9 +1903,14 @@ pub fn run() -> Result<(), String> {
                 }
                 | Event::AppDidEnterForeground { .. } => {
                     library.come_back();
-                    came_back = Instant::now();
                 }
-                Event::DropFile { filename, .. } => library.add(PathBuf::from(filename)),
+                Event::DropFile { filename, .. } => {
+                    let path = PathBuf::from(filename);
+                    match library.selected_app().map(SavedApp::of) {
+                        Some(app) if is_save(&path) => library.import_save(app, path, None),
+                        _ => library.add(path),
+                    }
+                }
                 Event::Window {
                     win_event: WindowEvent::Leave,
                     ..
@@ -1543,8 +1919,10 @@ pub fn run() -> Result<(), String> {
             }
         }
         needs_drawing |= library.update();
-        // On Android, it takes a moment until something can be seen again.
-        needs_drawing |= is_full_screen && came_back.elapsed() < Duration::from_secs(1);
+        if is_full_screen && repeat > 0 && last_drawn.elapsed() > Duration::from_millis(300) {
+            repeat -= 1;
+            needs_drawing = true;
+        }
         if !std::mem::take(&mut needs_drawing) {
             continue;
         }
@@ -1554,6 +1932,7 @@ pub fn run() -> Result<(), String> {
             needs_drawing = true;
             std::thread::sleep(Duration::from_millis(50));
         }
+        last_drawn = Instant::now();
     }
 }
 

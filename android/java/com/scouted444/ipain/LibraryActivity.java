@@ -14,7 +14,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Process;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -38,6 +37,10 @@ public class LibraryActivity extends IPainActivity {
     private static final int PICK_FILES = 0x8001;
     private static final int PLAY = 0x8002;
     private static final int SHOW_TEXT = 0x8003;
+    private static final int PIN = 0x8004;
+    private static final int SET_PINNED = 0x8005;
+    private static final int SAVE_FILE = 0x8006;
+    private static final int PICK_SAVE = 0x8007;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -83,19 +86,6 @@ public class LibraryActivity extends IPainActivity {
         return 0;
     }
 
-    /** An app that hasn't ended yet would be in the way of the next one. */
-    private void endOtherProcesses() {
-        ActivityManager manager = getSystemService(ActivityManager.class);
-        List<ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
-        if (processes != null) {
-            for (ActivityManager.RunningAppProcessInfo process : processes) {
-                if (process.processName.endsWith(":game")) {
-                    Process.killProcess(process.pid);
-                }
-            }
-        }
-    }
-
     private File folder() {
         return new File(getExternalFilesDir(null), "incoming");
     }
@@ -121,18 +111,51 @@ public class LibraryActivity extends IPainActivity {
                 // There's no type for .ipa files.
                 intent.setType("*/*");
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                try {
-                    startActivityForResult(intent, PICK_FILES);
-                } catch (android.content.ActivityNotFoundException e) {
-                    toast(getString(R.string.no_file_picker));
+                pick(intent, PICK_FILES);
+                return true;
+            }
+            case SAVE_FILE: {
+                String[] request = readRequest();
+                if (request.length == 2) {
+                    // Android can end iPain while the user is picking.
+                    getPreferences(0).edit().putString("export", request[0]).apply();
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("application/zip");
+                    intent.putExtra(Intent.EXTRA_TITLE, request[1]);
+                    pick(intent, SAVE_FILE);
+                }
+                return true;
+            }
+            case PICK_SAVE: {
+                String[] request = readRequest();
+                if (request.length == 1) {
+                    // It would overwrite the save when it ends.
+                    GameActivity.endAll(this);
+                    getPreferences(0).edit().putString("import", request[0]).apply();
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    pick(intent, PICK_SAVE);
                 }
                 return true;
             }
             case PLAY: {
-                endOtherProcesses();
-                Intent intent = new Intent(this, GameActivity.class);
-                intent.putExtra(GameActivity.ARGUMENTS, readRequest());
-                startActivity(intent);
+                GameActivity.start(this, readRequest(), 0);
+                return true;
+            }
+            case PIN: {
+                String[] request = readRequest();
+                if (request.length >= 6 && !Shortcuts.pin(this, request)) {
+                    toast(getString(R.string.no_shortcuts));
+                }
+                return true;
+            }
+            case SET_PINNED: {
+                String[] request = readRequest();
+                if (request.length == 2) {
+                    Shortcuts.setEnabled(this, request[0], request[1].equals("yes"));
+                }
                 return true;
             }
             case SHOW_TEXT: {
@@ -145,6 +168,58 @@ public class LibraryActivity extends IPainActivity {
             default:
                 return false;
         }
+    }
+
+    private void pick(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException e) {
+            toast(getString(R.string.no_file_picker));
+        }
+    }
+
+    private static void copy(InputStream from, OutputStream to) throws IOException {
+        byte[] buffer = new byte[1 << 18];
+        int length;
+        while ((length = from.read(buffer)) > 0) {
+            to.write(buffer, 0, length);
+        }
+    }
+
+    private void exportTo(Uri uri) {
+        File file = new File(getPreferences(0).getString("export", ""));
+        new Thread(() -> {
+            // "t" is for files that exist already and are longer.
+            try (InputStream in = new FileInputStream(file);
+                    OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                copy(in, out);
+            } catch (IOException | RuntimeException e) {
+                Log.e(TAG, "Can't export a save", e);
+                toast(getString(R.string.export_failed));
+                return;
+            }
+            file.delete();
+            toast(getString(R.string.save_exported));
+        }).start();
+    }
+
+    private void importFrom(Uri uri) {
+        String app = getPreferences(0).getString("import", "");
+        new Thread(() -> {
+            File folder = folder();
+            folder.mkdirs();
+            File part = new File(folder, app + ".save.part");
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                    OutputStream out = new FileOutputStream(part)) {
+                copy(in, out);
+            } catch (IOException | RuntimeException e) {
+                Log.e(TAG, "Can't copy a save", e);
+                part.delete();
+                toast(getString(R.string.copy_failed, nameOf(uri)));
+                return;
+            }
+            part.renameTo(new File(folder, app + ".save"));
+        }).start();
     }
 
     private void showLog(String text) {
@@ -216,7 +291,15 @@ public class LibraryActivity extends IPainActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_FILES || result != RESULT_OK || data == null) {
+        if (result != RESULT_OK || data == null) {
+            return;
+        }
+        if (request == SAVE_FILE && data.getData() != null) {
+            exportTo(data.getData());
+        } else if (request == PICK_SAVE && data.getData() != null) {
+            importFrom(data.getData());
+        }
+        if (request != PICK_FILES) {
             return;
         }
         List<Uri> uris = new ArrayList<>();
@@ -260,11 +343,7 @@ public class LibraryActivity extends IPainActivity {
                 File part = new File(folder, name + ".part");
                 try (InputStream in = getContentResolver().openInputStream(uri);
                         OutputStream out = new FileOutputStream(part)) {
-                    byte[] buffer = new byte[1 << 18];
-                    int length;
-                    while ((length = in.read(buffer)) > 0) {
-                        out.write(buffer, 0, length);
-                    }
+                    copy(in, out);
                 } catch (IOException | RuntimeException e) {
                     Log.e(TAG, "Can't copy a file", e);
                     part.delete();

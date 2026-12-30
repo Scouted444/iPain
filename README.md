@@ -18,7 +18,7 @@ Updating? Copy the `apps` and `data` folders from your old iPain into the new on
 
 You need a graphics card with OpenGL 3.3. Some games need 4.3.
 
-The **Theme** button changes how the library looks. There are eight themes.
+The **Theme** button changes how the library looks. There are 18 themes.
 
 Games are drawn with as many pixels as your screen has, with smooth edges and sharper icons and letters. If a game is too slow for your graphics card, turn off **Sharp picture** next to it.
 
@@ -48,11 +48,17 @@ In other apps, hold the right mouse button and move the mouse to tilt the phone.
 
 iPain also runs on phones, tablets and handhelds with Android 9 or later, a 64-bit ARM processor and OpenGL ES 3.2. It's made with the AYN Thor in mind.
 
-Tap **Add app** and pick an `.ipa` file, or open one with iPain in a file manager. Built-in and other gamepads work like in the table above, with the letters that are printed on the buttons. They also work in the library: A plays, X adds an app and Y shows the themes.
+Tap **Add app** and pick an `.ipa` file, or open one with iPain in a file manager. Built-in and other gamepads work like in the table above, with the letters that are printed on the buttons. They also work in the library: A plays, X adds an app, Y shows the themes and R1 puts the app on the home screen.
+
+Tap **Add** next to *Home screen* to get an icon for the app on your device's home screen. It starts the app right away, and quitting leads back there.
 
 Closing the lid or switching to another app pauses the game. It saves first, like on an iPhone. Press Back twice to quit.
 
-To take your saves along, connect the device to a computer and copy the `data` folder of the Windows version to `Android/data/com.scouted444.ipain/files`.
+## Saved games
+
+Adding a newer `.ipa` of an app replaces the old one, and it continues with your save. Some copies of the same game count as another app, though. If iPain recognizes that, it offers to use your save for the new one.
+
+You can also do it by hand: **Export** next to *Save* writes the save to a `.zip` file, and **Import** puts it into any app in the library. That's also how to move a save between a computer and an Android device, or to keep a copy.
 
 ## What runs
 

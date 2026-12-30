@@ -218,6 +218,18 @@ fn delete(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// An identifier in a form that can be the name of a file
+pub fn safe_name(identifier: &str) -> String {
+    identifier
+        .chars()
+        .map(|c| match c {
+            '.' | '-' | '_' => c,
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '_',
+        })
+        .collect()
+}
+
 /// Copy an app into the library. `existing` are those that are already there:
 /// adding one again replaces it.
 pub fn add(from: &Path, existing: &[(String, PathBuf)]) -> Result<App, String> {
@@ -227,15 +239,7 @@ pub fn add(from: &Path, existing: &[(String, PathBuf)]) -> Result<App, String> {
     }
     let mut app = inspect(from).map_err(|e| format!("Couldn't add {file_name}. {e}"))?;
     let extension = if from.is_dir() { "app" } else { "ipa" };
-    let safe_name: String = app
-        .identifier
-        .chars()
-        .map(|c| match c {
-            '.' | '-' | '_' => c,
-            c if c.is_ascii_alphanumeric() => c,
-            _ => '_',
-        })
-        .collect();
+    let safe_name = safe_name(&app.identifier);
     let to = apps_dir().join(format!("{safe_name}.{extension}"));
     let failed = |e: std::io::Error| format!("Couldn't copy {file_name}: {e}");
     std::fs::create_dir_all(apps_dir()).map_err(failed)?;

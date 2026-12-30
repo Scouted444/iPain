@@ -299,6 +299,18 @@ fn surface_from_image(image: &Image) -> Surface<'_> {
     surface
 }
 
+fn make_current(window: &sdl2::video::Window, context: &sdl2::video::GLContext) {
+    crate::sleep::wait_for_surface();
+    if let Err(e) = window.gl_make_current(context) {
+        // On Android, this happens when the screen is turned off at a bad
+        // moment. It works again after that, so it's no reason to stop.
+        static WAS_LOGGED: std::sync::Once = std::sync::Once::new();
+        WAS_LOGGED.call_once(|| {
+            log!("Warning: can't use an OpenGL context: {e}");
+        });
+    }
+}
+
 pub struct Window {
     _sdl_ctx: sdl2::Sdl,
     video_ctx: sdl2::VideoSubsystem,
@@ -947,19 +959,21 @@ impl Window {
                 }
                 E::AppWillEnterBackground { .. } => {
                     log!("Received app-will-resign-active event.");
-                    assert!(self.high_priority_event.is_none());
-                    self.high_priority_event = Some(Event::AppWillResignActive);
-                    // For some reason, if we don't pause event polling, we will
-                    // never finish handling the event.
-                    // TODO: Add a mechanism for re-enabling polling, if at some
-                    // point we support returning touchHLE to the foreground.
+                    // A lid can be opened and closed again before the app has
+                    // heard about the first time.
+                    self.event_queue
+                        .retain(|event| !matches!(event, Event::AppDidBecomeActive));
+                    if !matches!(self.high_priority_event, Some(Event::AppWillTerminate)) {
+                        self.high_priority_event = Some(Event::AppWillResignActive);
+                    }
+                    // SDL waits as soon as it's asked for more events, but the
+                    // app has to know first. See ui_application::suspend().
                     self.enable_event_polling = false;
                     continue;
                 }
                 E::AppDidEnterForeground { .. } => Event::AppDidBecomeActive,
                 E::AppTerminating { .. } => {
                     log!("Received app-will-terminate event.");
-                    assert!(self.high_priority_event.is_none());
                     self.high_priority_event = Some(Event::AppWillTerminate);
                     self.enable_event_polling = false;
                     continue;
@@ -1315,11 +1329,12 @@ impl Window {
     /// See also [crate::frameworks::uikit::ui_accelerometer].
     pub fn get_acceleration(&self, options: &Options) -> (f32, f32, f32) {
         if self.controllers.is_empty() || !options.analog_stick_tilt_controls {
-            if let Some(ref accelerometer) = self.accelerometer {
-                let data = accelerometer.get_data().unwrap();
-                let sdl2::sensor::SensorData::Accel(data) = data else {
-                    panic!();
-                };
+            // It can stop working while the device sleeps.
+            if let Some(sdl2::sensor::SensorData::Accel(data)) = self
+                .accelerometer
+                .as_ref()
+                .and_then(|accelerometer| accelerometer.get_data().ok())
+            {
                 let [x, y, z] = data;
                 // UIAcceleration reports acceleration towards gravity, but SDL2
                 // reports acceleration away from gravity.
@@ -1589,7 +1604,7 @@ impl Window {
     }
 
     pub unsafe fn make_gl_context_current(&self, gl_ctx: &GLContext) {
-        self.window.gl_make_current(&gl_ctx.0).unwrap();
+        make_current(&self.window, &gl_ctx.0);
     }
 
     /// Make the internal OpenGL ES context (for splash screen and UI rendering)
@@ -1604,7 +1619,7 @@ impl Window {
                 .as_mut()
                 .unwrap()
                 .make_current_unchecked_for_window(
-                    &mut |gl_ctx| self.window.gl_make_current(&gl_ctx.0).unwrap(),
+                    &mut |gl_ctx| make_current(&self.window, &gl_ctx.0),
                     &mut |s| self.video_ctx.gl_get_proc_address(s) as *const _,
                 )
         };
@@ -1628,7 +1643,7 @@ impl Window {
                 .as_mut()
                 .unwrap()
                 .make_current_unchecked_for_window(
-                    &mut |gl_ctx| self.window.gl_make_current(&gl_ctx.0).unwrap(),
+                    &mut |gl_ctx| make_current(&self.window, &gl_ctx.0),
                     &mut |s| self.video_ctx.gl_get_proc_address(s) as *const _,
                 );
 
@@ -1679,6 +1694,7 @@ impl Window {
     /// Swap front-buffer and back-buffer so the result of OpenGL rendering is
     /// presented.
     pub fn swap_window(&self) {
+        crate::sleep::wait_for_surface();
         self.window.gl_swap_window();
     }
 
@@ -1904,6 +1920,20 @@ pub fn open_url(env: &mut Environment, url: &str) -> Result<(), String> {
 pub fn show_error_messagebox(window: Option<&Window>, error_message: &str) {
     assert!(window.is_none_or(|win| win.on_main_stack));
     use sdl2::messagebox;
+    // On Android, the library can show the log, and there's no app for the
+    // folder on most devices.
+    if cfg!(target_os = "android") {
+        let text = format!("The app has stopped: {error_message}");
+        let _ = messagebox::show_simple_message_box(
+            messagebox::MessageBoxFlag::ERROR,
+            "iPain",
+            &text,
+            window.map(|win| &win.window),
+        );
+        echo!("The app has stopped.");
+        // The functions of Java that have called this can't handle a panic.
+        std::process::exit(1);
+    }
     let mbox = [
         messagebox::ButtonData {
             flags: messagebox::MessageBoxButtonFlag::NOTHING,

@@ -472,10 +472,17 @@ pub(super) fn suspend(env: &mut Environment) {
     let user_defaults: id = msg_class![env; NSUserDefaults standardUserDefaults];
     let _: bool = msg![env; user_defaults synchronize];
     crate::audio::openal::set_paused(true);
-    env.window_mut().resume_event_polling();
+    crate::sleep::set_asleep(true);
+    // SDL doesn't return from this before the user is back. The app shouldn't
+    // draw anything before that.
+    env.on_parent_stack_in_coroutine(|window, options| {
+        window.resume_event_polling();
+        window.poll_for_events(options);
+    });
 }
 pub(super) fn resume(env: &mut Environment) {
     log!("The app is back.");
+    crate::sleep::set_asleep(false);
     crate::audio::openal::set_paused(false);
     announce(
         env,

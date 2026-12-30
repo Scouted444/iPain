@@ -57,6 +57,7 @@ mod objc;
 mod options;
 mod paths;
 mod stack;
+mod sleep;
 mod window;
 
 // Environment is used very frequently used and used to be in this module, so

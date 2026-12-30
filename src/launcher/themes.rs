@@ -24,6 +24,26 @@ pub enum Background {
     Flat,
     /// Black and white pixels
     Dots,
+    /// The table of a card game
+    Felt,
+    /// A pin board
+    Cork,
+    /// A school's blackboard that has been wiped
+    Chalk,
+    /// Cloth of trousers, with a seam
+    Denim,
+    /// Brushed metal
+    Steel,
+    /// A technical drawing
+    Blueprint,
+    /// The night sky
+    Stars,
+    /// Mountains behind each other in the morning
+    Mountains,
+    /// A beach from above
+    Beach,
+    /// The screen of an old handheld
+    Lcd,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -313,6 +333,286 @@ pub const THEMES: &[Theme] = &[
         group_text: BLACK,
         group_value: BLACK,
     },
+    Theme {
+        name: "Felt",
+        background: Background::Felt,
+        top: (38, 112, 66),
+        bottom: (18, 70, 42),
+        label: (250, 246, 228),
+        labels: Labels::Shadow((6, 34, 20)),
+        has_shadows: true,
+        selection: (244, 214, 132),
+        bar_top: (120, 66, 36),
+        bar_bottom: (74, 36, 18),
+        bar_line: (34, 15, 7),
+        bar_text: (250, 232, 200),
+        bar_text_shadow: Some((40, 18, 8)),
+        bar_button: (104, 56, 30),
+        buttons: Buttons::Glossy,
+        play: (156, 38, 34),
+        stop: (96, 92, 88),
+        other: (132, 120, 98),
+        sheet: (238, 231, 211),
+        sheet_stripe: None,
+        sheet_title: (44, 30, 18),
+        sheet_text: (104, 88, 66),
+        group: (250, 246, 234),
+        group_line: (204, 190, 158),
+        group_text: (44, 30, 18),
+        group_value: (140, 36, 32),
+    },
+    Theme {
+        name: "Cork",
+        background: Background::Cork,
+        top: (206, 162, 108),
+        bottom: (188, 142, 90),
+        label: (52, 36, 22),
+        labels: Labels::Box((250, 246, 232)),
+        has_shadows: true,
+        selection: (196, 52, 40),
+        bar_top: (246, 240, 224),
+        bar_bottom: (232, 222, 200),
+        bar_line: (168, 138, 98),
+        bar_text: (62, 42, 26),
+        bar_text_shadow: None,
+        bar_button: (150, 104, 60),
+        buttons: Buttons::Flat,
+        play: (40, 112, 142),
+        stop: (186, 54, 40),
+        other: (140, 116, 88),
+        sheet: (250, 246, 234),
+        sheet_stripe: None,
+        sheet_title: (48, 34, 22),
+        sheet_text: (112, 92, 70),
+        group: (255, 253, 246),
+        group_line: (218, 204, 176),
+        group_text: (48, 34, 22),
+        group_value: (32, 100, 130),
+    },
+    Theme {
+        name: "Chalkboard",
+        background: Background::Chalk,
+        top: (46, 66, 58),
+        bottom: (36, 53, 47),
+        label: (238, 240, 230),
+        labels: Labels::Plain,
+        has_shadows: false,
+        selection: (244, 220, 130),
+        bar_top: (128, 88, 54),
+        bar_bottom: (128, 88, 54),
+        bar_line: (66, 42, 24),
+        bar_text: (250, 240, 222),
+        bar_text_shadow: None,
+        bar_button: (94, 62, 36),
+        buttons: Buttons::Flat,
+        play: (74, 124, 150),
+        stop: (176, 84, 70),
+        other: (92, 108, 98),
+        sheet: (54, 74, 66),
+        sheet_stripe: None,
+        sheet_title: (242, 242, 232),
+        sheet_text: (184, 198, 186),
+        group: (44, 62, 55),
+        group_line: (96, 118, 106),
+        group_text: (236, 238, 228),
+        group_value: (244, 220, 130),
+    },
+    Theme {
+        name: "Denim",
+        background: Background::Denim,
+        top: (66, 92, 134),
+        bottom: (46, 66, 102),
+        label: WHITE,
+        labels: Labels::Shadow((18, 28, 50)),
+        has_shadows: true,
+        selection: (232, 168, 84),
+        bar_top: (150, 92, 48),
+        bar_bottom: (112, 64, 30),
+        bar_line: (56, 30, 12),
+        bar_text: (252, 236, 212),
+        bar_text_shadow: Some((60, 32, 14)),
+        bar_button: (132, 78, 38),
+        buttons: Buttons::Glossy,
+        play: (182, 104, 34),
+        stop: (150, 48, 38),
+        other: (112, 122, 140),
+        sheet: (232, 230, 222),
+        sheet_stripe: None,
+        sheet_title: (30, 38, 56),
+        sheet_text: (88, 96, 114),
+        group: (250, 249, 245),
+        group_line: (198, 196, 186),
+        group_text: (30, 38, 56),
+        group_value: (158, 88, 26),
+    },
+    Theme {
+        name: "Steel",
+        background: Background::Steel,
+        top: (196, 199, 203),
+        bottom: (160, 164, 170),
+        label: (34, 37, 42),
+        labels: Labels::Shadow((226, 229, 233)),
+        has_shadows: true,
+        selection: (74, 134, 204),
+        bar_top: (214, 216, 220),
+        bar_bottom: (166, 170, 176),
+        bar_line: (92, 96, 102),
+        bar_text: (40, 43, 48),
+        bar_text_shadow: Some((232, 234, 237)),
+        bar_button: (122, 128, 138),
+        buttons: Buttons::Glass,
+        play: (58, 120, 196),
+        stop: (192, 70, 52),
+        other: (134, 139, 147),
+        sheet: (226, 228, 231),
+        sheet_stripe: None,
+        sheet_title: (32, 35, 40),
+        sheet_text: (88, 93, 101),
+        group: (247, 248, 249),
+        group_line: (180, 184, 190),
+        group_text: (32, 35, 40),
+        group_value: (44, 100, 172),
+    },
+    Theme {
+        name: "Blueprint",
+        background: Background::Blueprint,
+        top: (34, 82, 150),
+        bottom: (28, 70, 132),
+        label: (236, 243, 252),
+        labels: Labels::Plain,
+        has_shadows: false,
+        selection: WHITE,
+        bar_top: (24, 60, 114),
+        bar_bottom: (24, 60, 114),
+        bar_line: (150, 184, 226),
+        bar_text: (236, 243, 252),
+        bar_text_shadow: None,
+        bar_button: (48, 98, 168),
+        buttons: Buttons::Flat,
+        play: (206, 92, 44),
+        stop: (176, 52, 44),
+        other: (98, 122, 156),
+        sheet: (238, 243, 249),
+        sheet_stripe: None,
+        sheet_title: (20, 50, 98),
+        sheet_text: (72, 98, 136),
+        group: WHITE,
+        group_line: (172, 194, 222),
+        group_text: (20, 50, 98),
+        group_value: (34, 86, 158),
+    },
+    Theme {
+        name: "Stars",
+        background: Background::Stars,
+        top: (7, 10, 20),
+        bottom: (20, 28, 42),
+        label: (226, 230, 236),
+        labels: Labels::Shadow((2, 3, 8)),
+        has_shadows: true,
+        selection: (152, 190, 226),
+        bar_top: (22, 28, 40),
+        bar_bottom: (12, 16, 25),
+        bar_line: (2, 3, 6),
+        bar_text: (222, 227, 234),
+        bar_text_shadow: Some((2, 3, 6)),
+        bar_button: (44, 54, 72),
+        buttons: Buttons::Flat,
+        play: (46, 104, 148),
+        stop: (150, 52, 46),
+        other: (70, 80, 98),
+        sheet: (24, 30, 41),
+        sheet_stripe: None,
+        sheet_title: (232, 236, 241),
+        sheet_text: (150, 161, 177),
+        group: (33, 41, 54),
+        group_line: (54, 64, 81),
+        group_text: (222, 227, 234),
+        group_value: (236, 200, 128),
+    },
+    Theme {
+        name: "Mountains",
+        background: Background::Mountains,
+        top: (108, 146, 176),
+        bottom: (236, 176, 136),
+        label: WHITE,
+        labels: Labels::Shadow((32, 46, 66)),
+        has_shadows: true,
+        selection: (255, 232, 176),
+        bar_top: (52, 72, 96),
+        bar_bottom: (38, 54, 76),
+        bar_line: (20, 30, 46),
+        bar_text: (246, 238, 226),
+        bar_text_shadow: None,
+        bar_button: (84, 108, 134),
+        buttons: Buttons::Flat,
+        play: (204, 102, 66),
+        stop: (158, 52, 50),
+        other: (116, 128, 142),
+        sheet: (243, 237, 228),
+        sheet_stripe: None,
+        sheet_title: (34, 46, 64),
+        sheet_text: (98, 108, 122),
+        group: (252, 249, 244),
+        group_line: (212, 204, 192),
+        group_text: (34, 46, 64),
+        group_value: (178, 80, 48),
+    },
+    Theme {
+        name: "Seaside",
+        background: Background::Beach,
+        top: (28, 140, 158),
+        bottom: (236, 212, 162),
+        label: (18, 58, 68),
+        labels: Labels::Box((252, 252, 248)),
+        has_shadows: true,
+        selection: (255, 244, 196),
+        bar_top: (250, 250, 246),
+        bar_bottom: (228, 238, 238),
+        bar_line: (120, 170, 176),
+        bar_text: (22, 70, 82),
+        bar_text_shadow: None,
+        bar_button: (40, 142, 158),
+        buttons: Buttons::Glossy,
+        play: (226, 106, 62),
+        stop: (184, 58, 50),
+        other: (124, 150, 152),
+        sheet: (250, 244, 228),
+        sheet_stripe: Some((246, 238, 218)),
+        sheet_title: (24, 62, 72),
+        sheet_text: (92, 112, 114),
+        group: (255, 253, 247),
+        group_line: (216, 206, 180),
+        group_text: (24, 62, 72),
+        group_value: (20, 122, 140),
+    },
+    Theme {
+        name: "Pocket",
+        background: Background::Lcd,
+        top: (198, 207, 161),
+        bottom: (139, 149, 109),
+        label: (31, 34, 24),
+        labels: Labels::Box((198, 207, 161)),
+        has_shadows: false,
+        selection: (31, 34, 24),
+        bar_top: (139, 149, 109),
+        bar_bottom: (139, 149, 109),
+        bar_line: (31, 34, 24),
+        bar_text: (31, 34, 24),
+        bar_text_shadow: None,
+        bar_button: (77, 83, 60),
+        buttons: Buttons::Flat,
+        play: (77, 83, 60),
+        stop: (31, 34, 24),
+        other: (108, 116, 84),
+        sheet: (198, 207, 161),
+        sheet_stripe: None,
+        sheet_title: (31, 34, 24),
+        sheet_text: (77, 83, 60),
+        group: (212, 220, 178),
+        group_line: (139, 149, 109),
+        group_text: (31, 34, 24),
+        group_value: (77, 83, 60),
+    },
 ];
 
 fn settings_file() -> std::path::PathBuf {
@@ -361,6 +661,16 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let at = |dx: i32, dy: i32| random(left as i32 + dx, top as i32 + dy, seed);
     let row = |dy| at(0, dy) + (at(1, dy) - at(0, dy)) * across;
     row(0) + (row(1) - row(0)) * down
+}
+
+/// Noise with details in several sizes
+fn rough_noise(x: f32, y: f32, seed: u32) -> f32 {
+    let mut sum = 0.0;
+    for octave in 0..4_u32 {
+        let finer = (1 << octave) as f32;
+        sum += noise(x * finer, y * finer, seed + octave) / finer;
+    }
+    sum / 1.875
 }
 
 fn lighten(color: Color, amount: f32) -> Color {
@@ -436,7 +746,316 @@ impl Theme {
                     }
                 });
             }
+            Background::Felt => {
+                canvas.each_pixel(|x, y| {
+                    let fibers = noise(x * 1.3, y * 1.3, 1) + noise(x / 1.7, y / 1.7, 2);
+                    let worn = noise(x / 60.0, y / 60.0, 3);
+                    // A lamp hangs over the table.
+                    let (across, down) = (x / width - 0.42, y / height - 0.30);
+                    let distance = (across * across * 1.6 + down * down).sqrt();
+                    let base = mix(self.top, self.bottom, (distance * 1.25).min(1.0));
+                    lighten(base, (fibers - 1.0) * 0.10 + (worn - 0.5) * 0.05)
+                });
+            }
+            Background::Cork => canvas.each_pixel(|x, y| {
+                let base = mix(self.top, self.bottom, noise(x / 38.0, y / 38.0, 1));
+                let grain = noise(x / 1.5, y / 1.5, 2);
+                // Crumbs lie in all directions. The noise alone would follow the
+                // edges of the screen.
+                let (bend_x, bend_y) = (noise(x / 5.0, y / 5.0, 5), noise(x / 5.0, y / 5.0, 6));
+                let (x, y) = (x + bend_x * 7.0, y + bend_y * 7.0);
+                let crumbs = noise((x * 0.8 + y * 0.6) / 5.4, (y * 0.8 - x * 0.6) / 4.0, 3);
+                let small = noise((x * 0.5 - y * 0.87) / 2.6, (y * 0.5 + x * 0.87) / 2.0, 4);
+                let color = lighten(base, (grain - 0.5) * 0.12 + (small - 0.5) * 0.16);
+                // Some crumbs are bark, others are lighter.
+                let bark = ((crumbs - 0.74) * 6.0).clamp(0.0, 1.0);
+                let light = ((0.26 - crumbs) * 5.0).clamp(0.0, 1.0);
+                mix(mix(color, (120, 76, 40), bark * 0.55), (236, 202, 152), light * 0.45)
+            }),
+            Background::Chalk => canvas.each_pixel(|x, y| {
+                let base = mix(self.top, self.bottom, y / height);
+                // The sponge went over it, mostly from one side to the other.
+                let bend = noise(x / 420.0, y / 260.0, 1) * 46.0;
+                let along = x + y * 0.4;
+                let across = y + bend - x * 0.16;
+                let strokes = noise(along / 520.0, across / 62.0, 2);
+                let lines = rough_noise(along / 330.0, across / 7.0, 3);
+                let clouds = rough_noise(x / 210.0, y / 150.0, 4);
+                let dust = noise(x * 1.2, y * 1.2, 7);
+                let strength = strokes * lines * 0.17 + (clouds - 0.4).max(0.0) * 0.22;
+                lighten(base, strength + (dust - 0.5) * 0.03)
+            }),
+            Background::Denim => self.draw_denim(canvas),
+            Background::Steel => canvas.each_pixel(|x, y| {
+                let streaks = noise(x / 150.0, y * 1.7, 1) + noise(x / 46.0, y * 1.1, 2) * 0.6;
+                // Light from a window
+                let shine = ((x / width * 1.5 + y / height * 0.35) * std::f32::consts::PI).sin();
+                let base = mix(self.top, self.bottom, y / height);
+                lighten(base, (streaks - 0.8) * 0.13 + shine * 0.10)
+            }),
+            Background::Blueprint => self.draw_blueprint(canvas),
+            Background::Stars => self.draw_stars(canvas),
+            Background::Mountains => self.draw_mountains(canvas),
+            Background::Beach => canvas.each_pixel(|x, y| {
+                let shore = height * 0.60 + (noise(x / 170.0, 0.0, 1) - 0.5) * 84.0
+                    + (noise(x / 46.0, 0.0, 2) - 0.5) * 16.0 - x * 0.06;
+                let depth = shore - y;
+                if depth < 0.0 {
+                    let grain = noise(x * 1.4, y * 1.4, 3);
+                    let dunes = noise(x / 120.0, y / 16.0 + noise(x / 60.0, y / 60.0, 4) * 2.0, 5);
+                    // It's still wet where the last wave was.
+                    let reach = 26.0 + noise(x / 90.0, 0.0, 6) * 26.0;
+                    let wet = ((depth + reach) / 5.0).clamp(0.0, 1.0);
+                    let sand = mix(self.bottom, (190, 156, 106), wet * 0.55);
+                    return lighten(sand, (grain - 0.5) * 0.10 + (dunes - 0.5) * 0.07);
+                }
+                let shallow = mix((126, 206, 200), self.top, (depth / 150.0).min(1.0).sqrt());
+                let sea = mix(shallow, (14, 92, 122), (depth / height * 1.5).min(1.0) * 0.8);
+                // Light that the waves bend into a net
+                let (a, b) = (noise(x / 34.0, y / 19.0, 8), noise(x / 27.0 + 9.0, y / 15.0, 9));
+                let net = (1.0 - (a - b).abs() * 7.0).max(0.0);
+                let sea = lighten(sea, net * net * 0.16);
+                // Foam at the edge, and one wave that's coming in
+                let holes = rough_noise(x / 9.0, y / 7.0, 10);
+                let wave = 58.0 + noise(x / 110.0, 0.0, 14) * 30.0;
+                let edge = (1.0 - depth / 13.0).max(0.0) * 1.7;
+                let next = (1.0 - (depth - wave).abs() / 6.0).max(0.0) * 1.2;
+                let foam = ((edge.max(next) + holes - 0.92) * 3.4).clamp(0.0, 1.0);
+                mix(sea, (250, 253, 250), foam * 0.92)
+            }),
+            Background::Lcd => self.draw_lcd(canvas),
         }
+    }
+
+    fn draw_denim(&self, canvas: &mut Canvas) {
+        let (width, height) = canvas.size();
+        canvas.each_pixel(|x, y| {
+            // Threads go down in steps, which looks like diagonal lines.
+            let twill = ((x * 0.62 + y * 1.05) * 1.55).sin() * 0.5 + 0.5;
+            let threads = noise(x * 1.1, y / 7.0, 1) + noise(x * 0.9, y * 0.9, 2) * 0.7;
+            let worn = rough_noise(x / 150.0, y / 220.0, 3);
+            let base = mix(self.top, self.bottom, y / height);
+            lighten(base, twill * 0.13 + (threads - 0.85) * 0.17 + (worn - 0.56) * 0.42)
+        });
+        // Two rows of stitches below the bar
+        let top = super::BAR_HEIGHT + 5.0;
+        canvas.fade(Rect::new(0.0, top + 9.0, width, 6.0), (14, 22, 42), 0.30, 0.0);
+        for y in [top, top + 5.5] {
+            let mut x = -4.0;
+            let mut i = 0;
+            while x < width {
+                let length = 8.6 + random(i, y as i32, 5) * 1.2;
+                let stitch = Rect::new(x, y, length, 1.9);
+                let below = Rect::new(x, y + 1.0, length, 1.9);
+                canvas.fill_round(below, 0.9, (16, 24, 44), 0.55);
+                let light = random(i, 7, 6) * 0.16;
+                canvas.fill_round(stitch, 0.9, lighten((214, 142, 62), light), 1.0);
+                x += length + 3.0;
+                i += 1;
+            }
+        }
+    }
+
+    /// Squared paper with a phone on it
+    fn draw_blueprint(&self, canvas: &mut Canvas) {
+        let (width, height) = canvas.size();
+        canvas.each_pixel(|x, y| {
+            let base = mix(self.top, self.bottom, y / height);
+            let folds = rough_noise(x / 190.0, y / 190.0, 1);
+            lighten(base, (folds - 0.5) * 0.10 + (noise(x, y, 6) - 0.5) * 0.025)
+        });
+        let line = canvas.hairline();
+        let ink = (214, 230, 250);
+        for i in 1..(width.max(height) / 16.0) as i32 + 1 {
+            let at = i as f32 * 16.0;
+            let strength = if i % 5 == 0 { 0.20 } else { 0.075 };
+            canvas.fill_round(Rect::new(at, 0.0, line, height), 0.0, ink, strength);
+            canvas.fill_round(Rect::new(0.0, at, width, line), 0.0, ink, strength);
+        }
+        // Lines that may be round at the corners, because of what's inside
+        let frame = |canvas: &mut Canvas, rect: Rect, radius: f32, thickness: f32| {
+            let scale = canvas.scale;
+            let inside = |x: f32, y: f32, rect: Rect, radius: f32| {
+                let dx = (rect.x + radius - x).max(x - rect.x - rect.width + radius).max(0.0);
+                let dy = (rect.y + radius - y).max(y - rect.y - rect.height + radius).max(0.0);
+                ((radius - (dx * dx + dy * dy).sqrt()) * scale + 0.5).clamp(0.0, 1.0)
+            };
+            let inner = rect.inset(thickness);
+            for y in (rect.y * scale) as i32..((rect.y + rect.height) * scale) as i32 + 1 {
+                for x in (rect.x * scale) as i32..((rect.x + rect.width) * scale) as i32 + 1 {
+                    let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    let covered = inside(px, py, rect, radius)
+                        - inside(px, py, inner, (radius - thickness).max(0.1));
+                    canvas.blend(x, y, ink, covered.max(0.0) * 0.42);
+                }
+            }
+        };
+        // It's where there are no icons yet, unless there are many.
+        let size = (height * 0.50).min(320.0);
+        let phone = Rect::new(80.0, height - size * 0.86, size * 0.51, size);
+        frame(canvas, phone, size * 0.075, 1.4);
+        let screen = Rect::new(
+            phone.x + size * 0.032,
+            phone.y + size * 0.145,
+            phone.width - size * 0.064,
+            size * 0.71,
+        );
+        frame(canvas, screen, 1.0, 1.0);
+        let speaker = Rect::new(phone.x + phone.width * 0.39, phone.y + size * 0.07, phone.width * 0.22, 4.0);
+        frame(canvas, speaker, 2.0, 1.0);
+        // How wide it is
+        let y = phone.y - 18.0;
+        for x in [phone.x, phone.x + phone.width] {
+            canvas.fill_round(Rect::new(x, y - 7.0, line, 20.0), 0.0, ink, 0.42);
+        }
+        canvas.fill_round(Rect::new(phone.x, y, phone.width, line), 0.0, ink, 0.42);
+        for (x, direction) in [(phone.x, 1.0), (phone.x + phone.width, -1.0)] {
+            for i in 0..7 {
+                let half = i as f32 * 0.32;
+                let at = Rect::new(x + direction * i as f32, y - half, 1.0, half * 2.0 + line);
+                canvas.fill_round(at, 0.0, ink, 0.42);
+            }
+        }
+    }
+
+    fn draw_stars(&self, canvas: &mut Canvas) {
+        let (width, height) = canvas.size();
+        // How close something is to the middle of the Milky Way
+        let band = |x: f32, y: f32| {
+            let bend = (noise(x / 260.0, y / 260.0, 1) - 0.5) * 90.0;
+            let distance = (y + x * 0.52 - height * 0.94 + bend) / 118.0;
+            (-distance * distance).exp()
+        };
+        canvas.each_pixel(|x, y| {
+            let base = mix(self.top, self.bottom, (y / height).powf(1.4));
+            let near = band(x, y);
+            let clouds = rough_noise(x / 105.0, y / 78.0, 2);
+            let dark = ((rough_noise(x / 70.0 + 5.0, y / 44.0, 8) - 0.50) * 4.5).clamp(0.0, 1.0);
+            let light = near * (0.10 + clouds * 0.40) * (1.0 - dark * near * 0.78);
+            mix(base, mix((116, 128, 150), (206, 184, 158), clouds), light)
+        });
+        roughen(canvas);
+        let step = 11.0;
+        for row in 0..(height / step) as i32 + 1 {
+            for column in 0..(width / step) as i32 + 1 {
+                let x = (column as f32 + random(column, row, 20)) * step;
+                let y = (row as f32 + random(column, row, 21)) * step;
+                // Most stars are hardly visible, and there are more in the band.
+                let chance = random(column, row, 22);
+                if chance > 0.36 + band(x, y) * 0.46 {
+                    continue;
+                }
+                let bright = random(column, row, 23).powi(9);
+                let size = 0.55 + bright * 1.5;
+                let warmth = random(column, row, 24);
+                let color = mix((176, 204, 255), (255, 222, 184), warmth);
+                let color = mix(color, WHITE, 0.45);
+                if bright > 0.45 {
+                    let glow = Rect::new(x - 3.6, y - 3.6, 7.2, 7.2);
+                    canvas.shadow(glow, 3.6, 3.4, color, 0.30 * bright);
+                }
+                let dot = Rect::new(x - size, y - size, size * 2.0, size * 2.0);
+                canvas.dot((x, y), dot.width / 2.0, color, 0.26 + 0.74 * bright.sqrt());
+            }
+        }
+    }
+
+    fn draw_mountains(&self, canvas: &mut Canvas) {
+        let (width, height) = canvas.size();
+        canvas.gradient(Rect::new(0.0, 0.0, width, height * 0.70), 0.0, self.top, self.bottom, 1.0);
+        roughen(canvas);
+        let near = (34, 50, 70);
+        for (layer, (ground, size, wide, amount)) in [
+            (0.50, 150.0, 190.0, 0.20_f32),
+            (0.63, 150.0, 150.0, 0.40),
+            (0.77, 160.0, 175.0, 0.64),
+            (0.93, 150.0, 130.0, 0.96),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let seed = layer as u32 * 17 + 3;
+            let haze = mix((214, 158, 142), (142, 148, 170), layer as f32 / 3.0);
+            let color = mix(haze, near, amount);
+            let ridge = |x: f32| {
+                // Sharp at the top, and round in the valleys
+                let mut sum = 0.0;
+                for octave in 0..5_u32 {
+                    let finer = 2.03_f32.powi(octave as i32);
+                    let part = noise(x / wide * finer + layer as f32 * 7.3, 0.0, seed + octave);
+                    sum += (1.0 - (part * 2.0 - 1.0).abs()) / finer.powf(1.12);
+                }
+                height * ground - (sum / 1.9 - 0.42) * size
+            };
+            let scale = canvas.scale;
+            for column in 0..canvas.width {
+                let top = ridge((column as f32 + 0.5) / scale);
+                let x = column as i32;
+                let start = (top * scale).max(0.0);
+                for y in start as i32..canvas.height as i32 {
+                    let covered = (y as f32 + 1.0 - start).clamp(0.0, 1.0);
+                    // Mist lies between the mountains.
+                    let deep = ((y as f32 / scale - top) / 170.0).clamp(0.0, 1.0);
+                    let mist = mix(color, haze, deep * 0.62 * (1.0 - amount * 0.55));
+                    canvas.blend(x, y, mist, covered);
+                }
+            }
+        }
+    }
+
+    /// Everything here consists of large pixels in four colors.
+    fn draw_lcd(&self, canvas: &mut Canvas) {
+        let (width, height) = canvas.size();
+        let size = (3.0 * canvas.scale).round().max(2.0) as i32;
+        let point = size as f32 / canvas.scale;
+        let (columns, rows) = ((width / point) as i32 + 1, (height / point) as i32 + 1);
+        let shades = [self.top, (168, 178, 135), self.bottom, (77, 83, 60)];
+        let hill = |x: i32, ground: f32, size: f32, seed: u32| {
+            (rows as f32 * ground - noise(x as f32 / 44.0, 0.0, seed) * size) as i32
+        };
+        // Clouds are made of a few balls each.
+        let clouds: Vec<(f32, f32, f32)> = (0..columns / 52 + 1)
+            .flat_map(|i| {
+                let x = i as f32 * 52.0 + random(i, 1, 1) * 24.0;
+                let y = rows as f32 * (0.16 + 0.26 * random(i, 2, 1));
+                [(x, y, 4.0), (x + 6.0, y - 2.5, 5.5), (x + 13.0, y, 4.5), (x + 19.0, y + 1.0, 3.0)]
+            })
+            .collect();
+        let shade = |x: i32, y: i32| {
+            // Trees on the hill in front
+            let front = hill(x, 0.92, 15.0, 5);
+            let tree = (x + 400) / 13;
+            let middle = tree * 13 - 400 + 6;
+            let has_tree = random(tree, 3, 2) > 0.42;
+            let foot = hill(middle, 0.92, 15.0, 5) + 1;
+            let above = foot - y;
+            let tall = 13 + (random(tree, 4, 2) * 7.0) as i32;
+            let reach = if above < 3 { 0 } else { (tall - above) % 5 / 2 + (tall - above) / 4 + 1 };
+            if y >= front || (has_tree && (0..tall).contains(&above) && (x - middle).abs() < reach.max(1)) {
+                return 3;
+            }
+            if y >= hill(x, 0.80, 22.0, 9) {
+                return if (x + y) % 2 == 0 { 2 } else { 1 };
+            }
+            let is_cloud = clouds.iter().any(|&(cx, cy, r)| {
+                let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                dx * dx + dy * dy < r * r && dy < 2.0
+            });
+            if is_cloud { 1 } else { 0 }
+        };
+        let map: Vec<usize> = (0..rows)
+            .flat_map(|y| (0..columns).map(move |x| (x, y)))
+            .map(|(x, y)| shade(x, y))
+            .collect();
+        canvas.each_physical_pixel(|x, y| {
+            let color = shades[map[(y / size * columns + x / size) as usize]];
+            // The gaps between the pixels of the screen
+            if x % size == size - 1 || y % size == size - 1 {
+                mix(color, self.top, 0.30)
+            } else {
+                color
+            }
+        });
     }
 
     fn draw_squares(&self, canvas: &mut Canvas) {

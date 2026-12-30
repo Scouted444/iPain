@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -18,6 +19,11 @@
 #include "dynarmic/interface/A64/a64.h"
 #include "dynarmic/interface/A64/config.h"
 #include "dynarmic/interface/exclusive_monitor.h"
+
+#ifdef __aarch64__
+// See arm64.patch.
+extern "C" std::uint64_t dynarmic_last_slow_access();
+#endif
 
 namespace touchHLE::cpu {
 
@@ -384,11 +390,21 @@ public:
   std::uint64_t ticks_remaining = 0;
   std::uint32_t halting_svc = 0;
   std::uint64_t fault_address = 0;
+  std::uint64_t fault_pc = 0;
+  bool has_fault = false;
   const FastCallContext *fast_calls = nullptr;
 
 private:
   void fault(VAddr64 addr) {
-    fault_address = addr;
+    // The code runs on for a while with zeros, and that can cause more errors.
+    // Only the first one is interesting.
+    if (!has_fault) {
+      has_fault = true;
+      fault_address = addr;
+#ifdef __aarch64__
+      fault_pc = dynarmic_last_slow_access();
+#endif
+    }
     cpu->HaltExecution(Dynarmic::HaltReason::MemoryAbort);
   }
   template <typename T, typename F> T read(VAddr64 addr, F f) {
@@ -658,6 +674,8 @@ public:
     cpu->SetPstate(pstate);
 
     env.mem = mem;
+    env.has_fault = false;
+    env.fault_pc = 0;
     Dynarmic::HaltReason hr;
     if (ticks) {
       env.ticks_remaining = *ticks;
@@ -678,8 +696,9 @@ public:
     regs32[15] = std::uint32_t(cpu->GetPC());
 
     if (Dynarmic::Has(hr, Dynarmic::HaltReason::MemoryAbort)) {
-      std::fprintf(stderr, "Bad memory access at 0x%llx\n",
-                   (unsigned long long)env.fault_address);
+      std::fprintf(stderr, "Bad memory access at 0x%llx, by the code at 0x%llx\n",
+                   (unsigned long long)env.fault_address,
+                   (unsigned long long)env.fault_pc);
       return -2;
     } else if (Dynarmic::Has(hr, HaltReasonUndefinedInstruction)) {
       return -3;

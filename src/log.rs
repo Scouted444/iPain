@@ -43,6 +43,40 @@ pub fn write_to_logcat(text: &str) {
     unsafe { __android_log_write(INFO, c"iPain".as_ptr(), text.as_ptr()) };
 }
 
+/// Some apps look for the same missing file hundreds of times in a row. That
+/// takes time, and nobody finds anything else in the log then.
+pub fn write_line(line: &str) {
+    use std::sync::Mutex;
+    static LAST: Mutex<(String, usize)> = Mutex::new((String::new(), 0));
+    // It's locked if there's a panic while writing. Then every line matters.
+    let Ok(mut last) = LAST.try_lock() else {
+        write_to_all(line);
+        return;
+    };
+    if last.0 == line && !line.is_empty() {
+        last.1 += 1;
+        return;
+    }
+    let repeated = std::mem::take(&mut last.1);
+    last.0.clear();
+    last.0.push_str(line);
+    drop(last);
+    if repeated > 0 {
+        write_to_all(&format!("(that line {repeated} more times)"));
+    }
+    write_to_all(line);
+}
+
+fn write_to_all(line: &str) {
+    #[cfg(target_os = "android")]
+    write_to_logcat(line);
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
+
+    use std::io::Write;
+    let _ = get_log_file().write_all(format!("{line}\n").as_bytes());
+}
+
 /// Prints a log message unconditionally. Use this for errors or warnings.
 ///
 /// The message is prefixed with the module path, so it is clear where it comes
@@ -91,19 +125,7 @@ macro_rules! log_once {
 macro_rules! echo {
     ($($arg:tt)+) => {
         {
-            let formatted_str = format!($($arg)+);
-
-            #[cfg(target_os = "android")]
-            {
-                $crate::log::write_to_logcat(&formatted_str);
-            }
-            #[cfg(not(target_os = "android"))]
-            eprintln!("{}", formatted_str);
-
-            use std::io::Write;
-            let mut log_file = $crate::log::get_log_file();
-            let _ = log_file.write_all(formatted_str.as_bytes());
-            let _ = log_file.write_all(b"\n");
+            $crate::log::write_line(&format!($($arg)+));
         }
     };
     () => {
