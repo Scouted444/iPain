@@ -13,3 +13,9 @@ These are taken from the Noto Sans CJK release that was current as of 2023-01-28
 Specifically these are "Region-specific Subset OTFs" for Japan.
 
 See `LICENSE.noto` for the license details.
+
+## Companion Slab
+
+This is the Latin part of a slab serif font by TypeTogether, converted to TrueType. It's for the second screen, see `src/companion.rs`, and part of the program itself.
+
+See `LICENSE.companion-slab` for the license details and the original name, which is reserved for unmodified versions.

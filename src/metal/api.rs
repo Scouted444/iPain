@@ -96,6 +96,7 @@ fn with_renderer<T: Default>(
                 Renderer::new(RenderSettings {
                     samples: options.antialiasing,
                     upscales_textures: options.upscales_textures,
+                    has_best_textures: options.has_best_textures,
                 })
             };
             *state = Some(State {

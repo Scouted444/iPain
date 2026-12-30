@@ -9,6 +9,7 @@ $CLANG -target arm64-apple-ios13 -ffreestanding -fblocks -Os -w -I. -c System.c 
 $CLANG -target arm64-apple-ios13 -ffreestanding -fno-builtin -fblocks -Os -w -I. -c Libc.c -o "$OUT/Libc.o"
 $CLANG -target arm64-apple-ios13 -ffreestanding -Os -w -c Crypto.c -o "$OUT/Crypto.o"
 $CLANG -target arm64-apple-ios13 -ffreestanding -Os -w -c Decimal.c -o "$OUT/Decimal.o"
+$CLANG -target arm64-apple-ios13 -ffreestanding -Os -w -c Companion.c -o "$OUT/Companion.o"
 $CLANG -target arm64-apple-ios13 -ffreestanding -O2 -w -c Accelerate.c -o "$OUT/Accelerate.o"
 $CLANG -target arm64-apple-ios13 -std=c++14 -nostdinc++ -ffreestanding -fno-rtti -fno-exceptions -Os -w -c OldStdCxx.cpp -o "$OUT/OldStdCxx.o"
 for f in Layout Gestures Foundation Drawing Controls Containers Scroll Tables Metal MetalKit GLKit Constants Exceptions Media Devices Core Dispatch Text Dates Locales Services Patterns CoreMore FoundationMore KitMore Decimals Extras Forwarding Operations AttributedStrings Complete CompleteMore Abstract Images KitComplete Properties Video Controllers; do

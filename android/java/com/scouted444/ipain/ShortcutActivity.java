@@ -43,22 +43,23 @@ public class ShortcutActivity extends Activity {
             new File(log).getParentFile().mkdirs();
             arguments.add("--log-file=" + log);
         }
-        if (hasFastPicture()) {
-            arguments.add("--fast-picture");
+        String picture = readPicture();
+        if (picture.equals("fast") || picture.equals("best")) {
+            arguments.add("--" + picture + "-picture");
         }
         // Quitting should lead back to the home screen, not to the library.
         int flags = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK;
         GameActivity.start(this, arguments.toArray(new String[0]), flags);
     }
 
-    /** The switch in the library */
-    private boolean hasFastPicture() {
+    /** The setting in the library */
+    private String readPicture() {
         File file = new File(getExternalFilesDir(null), "iPain_picture.txt");
         try {
             byte[] data = Files.readAllBytes(file.toPath());
-            return new String(data, StandardCharsets.UTF_8).trim().equals("fast");
+            return new String(data, StandardCharsets.UTF_8).trim();
         } catch (IOException e) {
-            return false;
+            return "";
         }
     }
 }

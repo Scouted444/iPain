@@ -11,7 +11,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
-mod canvas;
+pub(crate) mod canvas;
 mod library;
 mod saves;
 mod themes;
@@ -59,7 +59,7 @@ enum Action {
     Remove,
     CloseMessage,
     ShowThemes,
-    /// Change between the sharp picture and the fast one.
+    /// Go to the next one of [themes::Quality].
     ChangePicture,
     CloseThemes,
     UseTheme(usize),
@@ -129,7 +129,7 @@ struct Library {
     home: Option<Canvas>,
     theme: usize,
     /// Whether apps look like on an iPhone, which is easier for slow computers
-    has_fast_picture: bool,
+    quality: themes::Quality,
     was_playing: bool,
     /// Show which buttons of a gamepad do something.
     has_gamepad: bool,
@@ -363,7 +363,7 @@ impl Library {
             pressed: None,
             home: None,
             theme: themes::load(),
-            has_fast_picture: themes::load_picture(),
+            quality: themes::load_picture(),
             was_playing: false,
             has_gamepad: false,
             drag: None,
@@ -439,7 +439,7 @@ impl Library {
         {
             let log = format!("--log-file={}", log.display());
             let mut args = vec![app.path.to_string_lossy().into_owned(), log];
-            args.extend(self.has_fast_picture.then(|| "--fast-picture".to_string()));
+            args.extend(self.quality.option().map(str::to_string));
             android::send(android::PLAY, &args);
             self.last_run = None;
             self.message = None;
@@ -451,7 +451,7 @@ impl Library {
         let child = Command::new(std::env::current_exe().map_err(failed)?)
             .arg(&app.path)
             .arg("--no-error-popup")
-            .args(self.has_fast_picture.then_some("--fast-picture"))
+            .args(self.quality.option())
             .env(crate::log::LOG_FILE_VARIABLE, &log)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -732,8 +732,8 @@ impl Library {
                 Ok(())
             }
             Action::ChangePicture => {
-                self.has_fast_picture = !self.has_fast_picture;
-                themes::save_picture(self.has_fast_picture);
+                self.quality = self.quality.next();
+                themes::save_picture(self.quality);
                 Ok(())
             }
             Action::AddToHomeScreen => self.add_to_home_screen(),
@@ -1171,30 +1171,6 @@ impl Library {
         self.button(canvas, done, "Done", Action::CloseThemes, theme.play);
     }
 
-    fn switch(&self, canvas: &mut Canvas, rect: Rect, is_on: bool) {
-        let theme = self.theme();
-        let radius = rect.height / 2.0;
-        let line = canvas.hairline();
-        let is_outline = theme.buttons == Buttons::Outline;
-        let color = match (is_on, is_outline) {
-            (true, true) => BLACK,
-            (false, true) => WHITE,
-            (true, false) => theme.play,
-            (false, false) => mix(theme.group, theme.group_text, 0.28),
-        };
-        let edge = if is_outline { BLACK } else { mix(color, BLACK, 0.18) };
-        canvas.fill_round(rect, radius, edge, 1.0);
-        canvas.fill_round(rect.inset(line), radius - line, color, 1.0);
-        let size = rect.height - 4.0;
-        let x = if is_on { rect.x + rect.width - size - 2.0 } else { rect.x + 2.0 };
-        let knob = Rect::new(x, rect.y + 2.0, size, size);
-        if is_outline && !is_on {
-            canvas.fill_round(knob, size / 2.0, BLACK, 1.0);
-        } else {
-            canvas.fill_round(knob, size / 2.0, WHITE, 1.0);
-        }
-    }
-
     /// Text on the home screen
     fn label(&self, canvas: &mut Canvas, size: f32, text: &str, at: (f32, f32), width: f32) {
         let theme = self.theme();
@@ -1487,7 +1463,7 @@ impl Library {
             facts.push(("Made for", format!("iOS {} or later", app.minimum_os)));
         }
         if !is_encrypted {
-            facts.push(("Sharp picture", String::new()));
+            facts.push(("Picture", self.quality.name().to_string()));
             if self.has_home_screen {
                 facts.push(("Home screen", "Add".to_string()));
             }
@@ -1528,24 +1504,21 @@ impl Library {
             self.group(canvas, rect);
             for (i, (name, value)) in facts.iter().enumerate() {
                 let row = y + row_height * i as f32;
-                if value.is_empty() {
-                    let place = Rect::new(x + inner - 52.0, row + 7.0, 40.0, 20.0);
-                    self.switch(canvas, place, !self.has_fast_picture);
-                    let row = Rect::new(x, row, inner, row_height);
-                    self.buttons.push((row, Action::ChangePicture));
-                }
                 if i > 0 {
                     canvas.fill(Rect::new(x, row, inner, canvas.hairline()), theme.group_line);
                 }
-                if matches!(*name, "Home screen" | "Save") {
+                if matches!(*name, "Picture" | "Home screen" | "Save") {
                     if *name == "Save" {
                         let button = Rect::new(x + inner - 134.0, row + 5.0, 60.0, 24.0);
                         self.button(canvas, button, "Import", Action::ImportSave, theme.other);
                         let button = Rect::new(x + inner - 68.0, row + 5.0, 60.0, 24.0);
                         self.button(canvas, button, value, Action::ExportSave, theme.other);
                     } else {
-                        let button = Rect::new(x + inner - 60.0, row + 5.0, 52.0, 24.0);
-                        let action = Action::AddToHomeScreen;
+                        let button = Rect::new(x + inner - 68.0, row + 5.0, 60.0, 24.0);
+                        let action = match *name {
+                            "Picture" => Action::ChangePicture,
+                            _ => Action::AddToHomeScreen,
+                        };
                         self.button(canvas, button, value, action, theme.other);
                         // The whole row is easier to hit.
                         self.buttons.push((Rect::new(x, row, inner, row_height), action));

@@ -32,6 +32,7 @@ public class GameActivity extends IPainActivity {
     static final String ARGUMENTS = "arguments";
 
     private long lastBack;
+    private SecondScreen secondScreen;
 
     /**
      * Start an app. Its path is the first argument. One that hasn't ended yet
@@ -155,6 +156,25 @@ public class GameActivity extends IPainActivity {
             }
         }
         super.onCreate(state);
+        if (!mBrokenLibraries) {
+            secondScreen = new SecondScreen(this);
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (secondScreen != null) {
+            secondScreen.start();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (secondScreen != null) {
+            secondScreen.stop();
+        }
+        super.onStop();
     }
 
     @Override

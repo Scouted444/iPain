@@ -633,13 +633,51 @@ pub fn save(index: usize) {
 fn picture_file() -> std::path::PathBuf {
     paths::user_data_base_path().join("iPain_picture.txt")
 }
-/// Whether the fast picture has been chosen instead of the sharp one
-pub fn load_picture() -> bool {
-    std::fs::read_to_string(picture_file()).is_ok_and(|text| text.trim() == "fast")
+/// How good games look, and how much the graphics card has to do for that
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    /// About what an iPhone does
+    Fast,
+    /// As many pixels as the screen has
+    Sharp,
+    /// More pixels than the screen has
+    Best,
 }
-pub fn save_picture(is_fast: bool) {
-    let text = if is_fast { "fast" } else { "sharp" };
-    if let Err(e) = std::fs::write(picture_file(), text) {
+impl Quality {
+    pub fn name(self) -> &'static str {
+        match self {
+            Quality::Fast => "Fast",
+            Quality::Sharp => "Sharp",
+            Quality::Best => "Best",
+        }
+    }
+    pub fn next(self) -> Quality {
+        match self {
+            Quality::Fast => Quality::Sharp,
+            Quality::Sharp => Quality::Best,
+            Quality::Best => Quality::Fast,
+        }
+    }
+    /// See [crate::options::Options].
+    pub fn option(self) -> Option<&'static str> {
+        match self {
+            Quality::Fast => Some("--fast-picture"),
+            Quality::Sharp => None,
+            Quality::Best => Some("--best-picture"),
+        }
+    }
+}
+/// `ShortcutActivity.java` reads this too.
+pub fn load_picture() -> Quality {
+    let text = std::fs::read_to_string(picture_file()).unwrap_or_default();
+    match text.trim() {
+        "fast" => Quality::Fast,
+        "best" => Quality::Best,
+        _ => Quality::Sharp,
+    }
+}
+pub fn save_picture(quality: Quality) {
+    if let Err(e) = std::fs::write(picture_file(), quality.name().to_lowercase()) {
         log!("Warning: can't save the setting: {}", e);
     }
 }

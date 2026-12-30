@@ -40,10 +40,15 @@ View options:
         they're shown larger than they are: on (the default) or off. Photos and
         soft shadows stay the way they are. This is for apps that use Metal.
 
+    --best-picture
+        Draw games made for 64-bit devices with one and a half times as many
+        pixels in each direction as the screen has, and use more memory for
+        sharp textures. This needs a fast graphics card.
+
     --fast-picture
         The same as --scale-hack=2 --antialiasing=off --texture-upscaling=off,
         for computers with slow graphics. In the library, it's what you get when
-        you turn off "Sharp picture".
+        you set "Picture" to "Fast".
 
 Device options:
     --device-family=...

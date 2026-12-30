@@ -144,6 +144,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     host_object.timestamp = now;
     // Signature is `- (void) selector:(CADisplayLink *)sender;`
     () = msg_send(env, (target, selector.unwrap(), this));
+    crate::companion::frame(env);
 }
 
 @end

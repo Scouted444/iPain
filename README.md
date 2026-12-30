@@ -20,7 +20,7 @@ You need a graphics card with OpenGL 3.3. Some games need 4.3.
 
 The **Theme** button changes how the library looks. There are 18 themes.
 
-Games are drawn with as many pixels as your screen has, with smooth edges and sharper icons and letters. If a game is too slow for your graphics card, turn off **Sharp picture** next to it.
+Games are drawn with as many pixels as your screen has, with smooth edges and sharper icons and letters. The **Picture** button next to a game changes this: **Best** draws even more pixels than your screen has and combines them, for a fast graphics card. **Fast** is for slow ones.
 
 ## Controls
 
@@ -53,6 +53,10 @@ Tap **Add app** and pick an `.ipa` file, or open one with iPain in a file manage
 Tap **Add** next to *Home screen* to get an icon for the app on your device's home screen. It starts the app right away, and quitting leads back there.
 
 Closing the lid or switching to another app pauses the game. It saves first, like on an iPhone. Press Back twice to quit.
+
+### The bottom screen
+
+On handhelds with two screens, supported games show something useful on the other one. So far that's Sneaky Sasquatch: the map with where you are, your coins, and what's in your backpack. Tap the backpack for a larger view with names, or the map to zoom in and move it around. Tap again to go back.
 
 ## Saved games
 

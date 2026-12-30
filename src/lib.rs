@@ -31,6 +31,7 @@ mod abi;
 mod abi64;
 mod audio;
 mod bundle;
+mod companion;
 mod cpu;
 mod debug;
 mod dyld;
@@ -329,6 +330,7 @@ fn run<T: Iterator<Item = String>>(mut args: T) -> Result<(), String> {
     echo!();
 
     performance::start_app();
+    companion::start_app(app_id);
 
     if required_device_capabilities.contains(&"opengles-2")
         || required_device_capabilities.contains(&"opengles-3")

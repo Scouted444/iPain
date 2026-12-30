@@ -54,6 +54,8 @@ pub struct State {
     opengles: opengles::State,
     pub(crate) uikit: uikit::State,
     pub(crate) modern: crate::modern::State,
+    /// See [crate::companion].
+    pub(crate) companion_frames: u32,
 }
 
 /// Container for thread local state of various child modules

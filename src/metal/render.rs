@@ -219,6 +219,8 @@ pub struct RenderSettings {
     /// For apps that don't ask for smooth edges. 1 means not to do that.
     pub samples: u32,
     pub upscales_textures: bool,
+    /// Use more memory for them.
+    pub has_best_textures: bool,
 }
 
 /// The settings of a render or compute command encoder
@@ -1228,7 +1230,7 @@ impl Renderer {
         let mut anisotropy = settings.anisotropy;
         if self.settings.upscales_textures && settings.min_filter == 1 && settings.mip_filter == 2 {
             // Otherwise the ground gets blurry further away.
-            anisotropy = anisotropy.max(8);
+            anisotropy = anisotropy.max(if self.settings.has_best_textures { 16 } else { 8 });
         }
         if anisotropy > 1 && self.max_anisotropy > 1.0 {
             gl::SamplerParameterf(

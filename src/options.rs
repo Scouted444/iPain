@@ -45,6 +45,11 @@ pub struct Options {
     pub is_scale_automatic: bool,
     /// See [Self::exact_scale].
     pub native_scale: f32,
+    /// Draw with this many times as many pixels in each direction as the screen
+    /// has, and let several of them become one.
+    pub supersampling: f32,
+    /// Use more memory for better textures.
+    pub has_best_textures: bool,
     /// Samples per pixel for apps that don't ask for smooth edges. 1 means none.
     pub antialiasing: u32,
     pub upscales_textures: bool,
@@ -90,6 +95,8 @@ impl Default for Options {
             scale_hack: NonZeroU32::new(2).unwrap(),
             is_scale_automatic: true,
             native_scale: 2.0,
+            supersampling: 1.0,
+            has_best_textures: false,
             antialiasing: 4,
             upscales_textures: true,
             prefer_64bit: None,
@@ -129,7 +136,8 @@ impl Options {
     pub fn exact_scale(&self) -> f32 {
         // Older apps only know whole numbers.
         if self.is_scale_automatic && crate::abi64::is_64bit() {
-            self.native_scale
+            // Even fast graphics cards can't do much more than 4K.
+            (self.native_scale * self.supersampling).min(self.native_scale.max(5.0))
         } else {
             self.scale_hack.get() as f32
         }
@@ -187,6 +195,9 @@ impl Options {
             self.scale_hack = NonZeroU32::new(2).unwrap();
             self.antialiasing = 1;
             self.upscales_textures = false;
+        } else if arg == "--best-picture" {
+            self.supersampling = 1.5;
+            self.has_best_textures = true;
         } else if arg == "--prefer-64bit" {
             self.prefer_64bit = Some(true);
         } else if arg == "--prefer-32bit" {

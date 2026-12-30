@@ -15,8 +15,10 @@ use super::*;
 
 /// Textures that are larger than this are sharp enough.
 const MAX_SIZE: u32 = 2048;
-/// How much memory all of them can use
-const MAX_BYTES: usize = 512 << 20;
+/// How much memory all of them can use, and with the best picture
+const MAX_BYTES: [usize; 2] = [512 << 20, 1 << 30];
+/// Larger ones only get twice as large instead of four times.
+const MAX_SIZE_FOR_4: [u32; 2] = [512, 1024];
 /// How many pixels are processed per frame at most, so games don't stutter
 const PIXELS_PER_FRAME: u32 = 4 << 20;
 /// Textures that change more often than this aren't pictures.
@@ -251,11 +253,12 @@ impl Renderer {
 
     unsafe fn upscale(&self, texture: &Texture, repeats: [bool; 2]) -> Option<(GLuint, usize)> {
         let (width, height) = (texture.width, texture.height);
-        let factor = if width.max(height) <= 512 { 4 } else { 2 };
+        let quality = usize::from(self.settings.has_best_textures);
+        let factor = if width.max(height) <= MAX_SIZE_FOR_4[quality] { 4 } else { 2 };
         let (new_width, new_height) = (width * factor, height * factor);
         // The smaller versions add a third.
         let bytes = new_width as usize * new_height as usize * 16 / 3;
-        if self.upscaler.bytes + bytes > MAX_BYTES {
+        if self.upscaler.bytes + bytes > MAX_BYTES[quality] {
             return None;
         }
         let format = (gl::RGBA, gl::UNSIGNED_BYTE, 4);
