@@ -3,6 +3,12 @@
 The text for each release. A new version in `Cargo.toml` needs a section here,
 then it's published as soon as it's on `main`.
 
+## 2.9.0
+
+**New**
+- AYN Thor and other handhelds with two screens: Sneaky Sasquatch shows the map, your coins and your backpack on the bottom screen. Tap the backpack or the map to make it larger
+- Picture: Fast, Sharp or Best. Best draws more pixels than your screen has and combines them, for fast devices. The button is next to each game in the library
+
 ## 2.8.1
 
 **Fixed**
